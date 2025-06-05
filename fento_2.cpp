@@ -1,4 +1,5 @@
-﻿#include <libobsensor/ObSensor.hpp>
+﻿// Developed by Satake & Yamasaki June, 2025
+
 #include <fstream>
 #include <chrono>
 #include <thread>
@@ -8,6 +9,8 @@
 #include <ctime>
 #include <conio.h>
 #include <vector>
+
+#include "ObSensor.hpp"
 
 #include "serial_read.h"
 

@@ -102,14 +102,14 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\include</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\include;inc;C:\Program Files\OrbbecSDK 1.10.18\SDK\include\libobsensor</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\lib</AdditionalLibraryDirectories>
-      <AdditionalDependencies>OrbbecSDK.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>lib;C:\Program Files\OrbbecSDK 1.10.18\SDK\lib</AdditionalLibraryDirectories>
+      <AdditionalDependencies>OrbbecSDK.lib;SerialReadDll.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
