@@ -12,7 +12,7 @@
 #include <mutex>
 
 #include <conio.h>
-#include "ObSensor.hpp"
+#include <libobsensor/ObSensor.hpp>
 #include "serial_read.h"
 
 

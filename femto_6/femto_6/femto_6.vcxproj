@@ -109,7 +109,7 @@
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalDependencies>OrbbecSDK.lib;SerialReadDll.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\lib</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\lib;lib</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
