@@ -118,7 +118,7 @@ int main() {
         if (_kbhit() && _getch() == 'q') break;
 
         GGAData gga = serialGetGgaData();
-        std::string utc_time = gga.utcTime;
+        std::string utc_time = std::to_string(gga.utc_time);
 
         if (!utc_time.empty() && utc_time != last_gga_time) {
             last_gga_time = utc_time;
