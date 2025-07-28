@@ -23,7 +23,7 @@ struct CaptureConfig {
     CaptureMode mode = CaptureMode::PERIODIC;
     int interval_ms = 100;
     int duration_sec = 100;
-    int device_count = 2;
+    int device_count = 5;   //デバイス数
 };
 
 CaptureConfig parse_arguments(int argc, char** argv) {
