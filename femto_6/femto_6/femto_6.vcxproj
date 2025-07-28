@@ -103,7 +103,7 @@
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
-      <AdditionalIncludeDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\include;inc</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\include;C:\Users\stkhr\source\repos\satakeharuka\fento_2\inc;inc</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
