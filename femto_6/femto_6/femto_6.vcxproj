@@ -103,13 +103,13 @@
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
-      <AdditionalIncludeDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\include;C:\Users\user\Desktop\femto_2\inc</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\include;C:\Users\stkhr\source\repos\satakeharuka\fento_2\inc;inc</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalDependencies>OrbbecSDK.lib;SerialReadDll.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\lib;C:\Users\user\Desktop\femto_2\lib</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\lib;lib</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -121,12 +121,12 @@
       <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
-      <AdditionalIncludeDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\include;C:\Users\user\Desktop\femto_2\inc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\lib</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\lib;C:\Users\user\Desktop\femto_2\lib</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>C:\Program Files\OrbbecSDK 1.10.18\SDK\lib</AdditionalLibraryDirectories>
       <AdditionalDependencies>OrbbecSDK.lib;SerialReadDll.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
