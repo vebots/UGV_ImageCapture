@@ -129,21 +129,35 @@ bool loadMultiDeviceSyncConfig(
     return true;
 }
 
+// ハード同期 or ソフト同期を判定するフラグ
+bool g_useHardwareSync = true;
+
 struct DeviceContext {
     std::shared_ptr<ob::Device> device;
     std::shared_ptr<ob::Pipeline> pipeline;
     std::string serial_number;
 };
 
-void configure_sync_mode_full(std::shared_ptr<ob::Device> device, const DeviceSyncConfig& cfg) {
+
+//同期設定
+void configure_sync_mode_auto(std::shared_ptr<ob::Device> device,
+    const DeviceSyncConfig& cfg,
+    bool useHardware) {
     ob_multi_device_sync_config syncConfig = {};
-    syncConfig.syncMode = cfg.syncMode;
-    syncConfig.depthDelayUs = cfg.depthDelayUs;
-    syncConfig.colorDelayUs = cfg.colorDelayUs;
-    syncConfig.trigger2ImageDelayUs = cfg.trigger2ImageDelayUs;
-    syncConfig.triggerOutEnable = cfg.triggerOutEnable;
-    syncConfig.triggerOutDelayUs = cfg.triggerOutDelayUs;
-    syncConfig.framesPerTrigger = cfg.framesPerTrigger;
+    if (useHardware) {
+        // JSONで指定された Primary/Secondary をそのまま使う
+        syncConfig.syncMode = cfg.syncMode;
+        syncConfig.depthDelayUs = cfg.depthDelayUs;
+        syncConfig.colorDelayUs = cfg.colorDelayUs;
+        syncConfig.trigger2ImageDelayUs = cfg.trigger2ImageDelayUs;
+        syncConfig.triggerOutEnable = cfg.triggerOutEnable;
+        syncConfig.triggerOutDelayUs = cfg.triggerOutDelayUs;
+        syncConfig.framesPerTrigger = cfg.framesPerTrigger;
+    }
+    else {
+        // ハード同期なし → 全部 Standalone
+        syncConfig.syncMode = OB_MULTI_DEVICE_SYNC_MODE_STANDALONE;
+    }
     device->setMultiDeviceSyncConfig(syncConfig);
 }
 
@@ -246,7 +260,8 @@ int main(int argc, char** argv) {
                     dctx.serial_number = sn;
                     dctx.pipeline = std::make_shared<ob::Pipeline>(dctx.device);
 
-                    configure_sync_mode_full(dctx.device, devCfg);
+                    // ★ 最初はハード同期として設定
+                    configure_sync_mode_auto(dctx.device, devCfg, true);
 
                     auto cfg = std::make_shared<ob::Config>();
                     cfg->enableStream(dctx.pipeline->getStreamProfileList(OB_SENSOR_COLOR)->getProfile(OB_PROFILE_DEFAULT));
@@ -267,7 +282,32 @@ int main(int argc, char** argv) {
                 std::cerr << "警告: シリアル番号 " << devCfg.sn << " のデバイスが見つかりません\n";
             }
         }
+        // --- ★ 同期ハブがあるか簡易テスト ---
+        {
+            bool all_ok = true;
+            for (auto& dev : devices) {
+                auto fs = dev.pipeline->waitForFrames(500); // 0.5秒待機
+                if (!fs) { all_ok = false; break; }
+            }
+            if (!all_ok) {
+                std::cerr << "同期ハブ未検出 → ソフト同期に切り替えます\n";
+                g_useHardwareSync = false;
 
+                // 一度止めて再設定
+                for (auto& dev : devices) dev.pipeline->stop();
+                for (size_t i = 0; i < devices.size(); ++i) {
+                    configure_sync_mode_auto(devices[i].device, config.device_settings[i], false);
+                    auto cfg = std::make_shared<ob::Config>();
+                    cfg->enableStream(devices[i].pipeline->getStreamProfileList(OB_SENSOR_COLOR)->getProfile(OB_PROFILE_DEFAULT));
+                    cfg->enableStream(devices[i].pipeline->getStreamProfileList(OB_SENSOR_DEPTH)->getProfile(OB_PROFILE_DEFAULT));
+                    cfg->enableStream(devices[i].pipeline->getStreamProfileList(OB_SENSOR_IR)->getProfile(OB_PROFILE_DEFAULT));
+                    devices[i].pipeline->start(cfg);
+                }
+            }
+            else {
+                std::cout << "同期ハブ検出 → ハード同期を使用します\n";
+            }
+        }
         bool running = true, capturing = false, session_start = false;
         std::string current_session_dir;
 

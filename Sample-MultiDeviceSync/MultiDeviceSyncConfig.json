@@ -1,6 +1,7 @@
 {
     "version": "1.0.0",
     "configTime": "2025/08/14",
+    "useHardWareSync": true,
     "devices": [
         {
             "sn": "CL8R35300T5", //⑥
