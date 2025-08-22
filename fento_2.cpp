@@ -167,6 +167,7 @@ struct DeviceContext {
     std::shared_ptr<ob::Pipeline> pipeline;
     std::string serial_number;
     std::string name;
+    bool isDummy = false;
 };
 
 
@@ -245,6 +246,7 @@ void check_input(bool& running, bool& capturing, bool& session_start) {
 }
 
 int main(int argc, char** argv) {
+    std::vector<DeviceContext> devices;
     char buffer[MAX_PATH];
     GetCurrentDirectoryA(MAX_PATH, buffer);
     std::cout << "Current Directory: " << buffer << std::endl;
@@ -260,13 +262,22 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    //dllの存在チェック
+  
+
+    if (!std::filesystem::exists("extensions/frameprocessor/ob_frame_processor.dll")) {
+        std::cerr << "[ERROR] Missing ob_frame_processor.dll" << std::endl;
+    }
+    if (!std::filesystem::exists("extensions/depthengine/depthengine.dll")) {
+        std::cerr << "[ERROR] Missing depthengine.dll" << std::endl;
+    }
  
     CaptureConfig config;
     if (!loadMultiDeviceSyncConfig(argv[2], config)) {
         return 1;
     }
 
-    const std::string BASE_OUTPUT_DIR = "C:/Users/user/Desktop/Femto_Captures";
+    const std::string BASE_OUTPUT_DIR = "C:/Users/stkhr/Desktop/Femto_Captures";//stkhr or user
    
     try {
         std::filesystem::create_directories(BASE_OUTPUT_DIR);
@@ -281,23 +292,78 @@ int main(int argc, char** argv) {
     ctx.setLoggerSeverity(OB_LOG_SEVERITY_WARN);
 
     try {
+        //カメラの接続チェック
+        bool allowNoCamera = false;
+
         auto devList = ctx.queryDeviceList();
 
         if (devList->deviceCount() == 0) {
-            std::cerr << "カメラが接続されていません" << std::endl;
-            std::cout << "エンターキーで終了します。" << std::endl;
-            //std::cin.get();
-            system("pause");
-            return 1;  // プログラム終了
+            std::cerr << "カメラが接続されていません → ダミーモード\n";
+
+            allowNoCamera = true;
+
+            // ダミーデバイスのセット（2台）
+            DeviceContext dummy1;
+            dummy1.device = nullptr;
+            dummy1.pipeline = nullptr;
+            dummy1.serial_number = "DUMMY_SN_001";
+            dummy1.name = "DUMMY_DEVICE_1";
+            dummy1.isDummy = true;
+            devices.push_back(dummy1);
+
+            DeviceContext dummy2;
+            dummy2.device = nullptr;
+            dummy2.pipeline = nullptr;
+            dummy2.serial_number = "DUMMY_SN_002";
+            dummy2.name = "DUMMY_DEVICE_2";
+            dummy2.isDummy = true;
+            devices.push_back(dummy2);
         }
-        if (devList->deviceCount() < config.device_settings.size()) {
-            throw std::runtime_error("接続デバイス不足: " +
-                std::to_string(devList->deviceCount()) + "/" + std::to_string(config.device_settings.size()));
+
+        // ここでデバイス不足の例外をスキップ
+        std::cerr << "allowNoCamera = " << allowNoCamera << std::endl;
+
+        if (!allowNoCamera) {
+            for (size_t i = 0; i < config.device_settings.size(); ++i) {
+                const auto& devCfg = config.device_settings[i];
+                bool found = false;
+                for (size_t j = 0; j < devList->deviceCount(); ++j) {
+                    auto dev = devList->getDevice(j);
+                    std::string sn = dev->getDeviceInfo()->serialNumber();
+                    if (sn == devCfg.sn) {
+                        DeviceContext dctx;
+                        dctx.device = dev;
+                        dctx.serial_number = sn;
+                        dctx.name = dev->getDeviceInfo()->name();
+                        dctx.pipeline = std::make_shared<ob::Pipeline>(dctx.device);
+
+                        configure_sync_mode_auto(dctx.device, devCfg, true);
+
+                        auto cfg = std::make_shared<ob::Config>();
+                        cfg->enableStream(dctx.pipeline->getStreamProfileList(OB_SENSOR_COLOR)->getProfile(OB_PROFILE_DEFAULT));
+                        cfg->enableStream(dctx.pipeline->getStreamProfileList(OB_SENSOR_DEPTH)->getProfile(OB_PROFILE_DEFAULT));
+                        cfg->enableStream(dctx.pipeline->getStreamProfileList(OB_SENSOR_IR)->getProfile(OB_PROFILE_DEFAULT));
+
+                        dctx.pipeline->start(cfg);
+                        devices.push_back(dctx);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    std::cerr << "警告: シリアル番号 " << devCfg.sn << " のデバイスが見つかりません\n";
+                }
+            }
         }
-     
+        else {
+            // ダミーデバイス時は既に devices に 2台入っているので何もしない
+        }
 
 
-        std::vector<DeviceContext> devices;
+        
+
+
+        
         for (size_t i = 0; i < config.device_settings.size(); ++i) {
             const auto& devCfg = config.device_settings[i];
             bool found = false;
@@ -336,29 +402,31 @@ int main(int argc, char** argv) {
         // --- ★ 同期ハブがあるか簡易テスト ---
         {
             bool all_ok = true;
-            for (auto& dev : devices) {
-                auto fs = dev.pipeline->waitForFrames(500); // 0.5秒待機
-                if (!fs) { all_ok = false; break; }
-            }
-            if (!all_ok) {
-                std::cerr << "同期ハブ未検出 → ソフト同期に切り替えます\n";
-                g_useHardwareSync = false;
+            for (auto& dev : devices) {   // ← vector なので直接アクセス
+                if (dev.isDummy) {
+                    std::cout << "[INFO] Device " << dev.serial_number
+                        << " is dummy, skipping sync check." << std::endl;
+                    continue;
+                }
 
-                // 一度止めて再設定
-                for (auto& dev : devices) dev.pipeline->stop();
-                for (size_t i = 0; i < devices.size(); ++i) {
-                    configure_sync_mode_auto(devices[i].device, config.device_settings[i], false);
-                    auto cfg = std::make_shared<ob::Config>();
-                    cfg->enableStream(devices[i].pipeline->getStreamProfileList(OB_SENSOR_COLOR)->getProfile(OB_PROFILE_DEFAULT));
-                    cfg->enableStream(devices[i].pipeline->getStreamProfileList(OB_SENSOR_DEPTH)->getProfile(OB_PROFILE_DEFAULT));
-                    cfg->enableStream(devices[i].pipeline->getStreamProfileList(OB_SENSOR_IR)->getProfile(OB_PROFILE_DEFAULT));
-                    devices[i].pipeline->start(cfg);
+                try {
+                    auto frames = dev.pipeline->waitForFrames(500);
+                    if (!frames) {
+                        std::cerr << "[WARN] Device " << dev.serial_number
+                            << " failed to get frames during sync check." << std::endl;
+                    }
+                    else {
+                        std::cout << "[INFO] Device " << dev.serial_number
+                            << " sync check passed." << std::endl;
+                    }
+                }
+                catch (const ob::Error& e) {
+                    std::cerr << "[ERROR] Device " << dev.serial_number
+                        << " sync check failed: " << e.getMessage() << std::endl;
                 }
             }
-            else {
-                std::cout << "同期ハブ検出 → ハード同期を使用します\n";
-            }
         }
+
         bool running = true, capturing = false, session_start = false;
         std::string current_session_dir;
 
@@ -386,6 +454,11 @@ int main(int argc, char** argv) {
                     bool all_valid = true;
 
                     for (size_t i = 0; i < devices.size(); ++i) {
+                        if (!devices[i].pipeline) {
+                            // ダミーデバイスならスキップ
+                            frames.push_back(nullptr);
+                            continue;
+                        }
                         auto fs = devices[i].pipeline->waitForFrames(100);
                         if (!fs) { all_valid = false; break; }
                         frames.push_back(fs);
@@ -409,8 +482,12 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
 
-        for (auto& dev : devices) dev.pipeline->stop();
+        for (auto& dev : devices) {
+            if (dev.pipeline) dev.pipeline->stop();
+        }
     }
+    
+    
     catch (const ob::Error& e) {
         std::cerr << "OBエラー: " << e.getMessage() << std::endl;
         std::cerr << "Enterキーを押して終了してください。" << std::endl;
