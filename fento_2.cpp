@@ -21,6 +21,8 @@
 #include <mutex>
 #include <condition_variable>
 #include <functional>     
+#include <windows.h>
+#include <iostream>
 
 
 
@@ -30,7 +32,8 @@
 #endif
 
 #define MAX_DEVICE_COUNT 9
-#define CONFIG_FILE "./MultiDeviceSyncConfig.json"
+#define CONFIG_FILE "C:\Users\stkhr\source\repos\satakeharuka\fento_2\x64\Debug\fento2_setting.json"
+
 
 
 
@@ -61,12 +64,15 @@ struct CaptureConfig {
     std::vector<DeviceSyncConfig> device_settings;
 };
 
+
+
+
 // JSONから同期設定を読み込む
 bool loadMultiDeviceSyncConfig(
     const std::string& jsonFilePath,
     CaptureConfig& config
 ) {
-    std::ifstream ifs(jsonFilePath);
+    std::ifstream ifs(jsonFilePath); //ここでjsonファイルを開く
     if (!ifs.is_open()) {
         std::cerr << "JSONファイルを開けません: " << jsonFilePath << std::endl;
         return false;
@@ -115,12 +121,36 @@ bool loadMultiDeviceSyncConfig(
                 else
                     ds.syncMode = OB_MULTI_DEVICE_SYNC_MODE_STANDALONE;
             }
-            ds.depthDelayUs = cJSON_GetObjectItem(syncCfg, "depthDelayUs")->valueint;
-            ds.colorDelayUs = cJSON_GetObjectItem(syncCfg, "colorDelayUs")->valueint;
-            ds.trigger2ImageDelayUs = cJSON_GetObjectItem(syncCfg, "trigger2ImageDelayUs")->valueint;
-            ds.triggerOutEnable = cJSON_IsTrue(cJSON_GetObjectItem(syncCfg, "triggerOutEnable"));
-            ds.triggerOutDelayUs = cJSON_GetObjectItem(syncCfg, "triggerOutDelayUs")->valueint;
-            ds.framesPerTrigger = cJSON_GetObjectItem(syncCfg, "framesPerTrigger")->valueint;
+
+            cJSON* depthDelayItem = cJSON_GetObjectItem(syncCfg, "depthDelayUs");
+            if (cJSON_IsNumber(depthDelayItem)) {
+                ds.depthDelayUs = depthDelayItem->valueint;
+            }
+            else {
+                std::cerr << "[WARN] depthDelayUs not found or not a number, default=0" << std::endl;
+                ds.depthDelayUs = 0; // デフォルト
+            }
+
+        
+            cJSON* colorDelayItem = cJSON_GetObjectItem(syncCfg, "colorDelayUs");
+            if (cJSON_IsNumber(colorDelayItem))
+                ds.colorDelayUs = colorDelayItem->valueint;
+
+            cJSON* trigger2ImageDelayItem = cJSON_GetObjectItem(syncCfg, "trigger2ImageDelayUs");
+            if (cJSON_IsNumber(trigger2ImageDelayItem))
+                ds.trigger2ImageDelayUs = trigger2ImageDelayItem->valueint;
+
+            cJSON* triggerOutEnableItem = cJSON_GetObjectItem(syncCfg, "triggerOutEnable");
+            if (cJSON_IsBool(triggerOutEnableItem))
+                ds.triggerOutEnable = cJSON_IsTrue(triggerOutEnableItem);
+
+            cJSON* triggerOutDelayItem = cJSON_GetObjectItem(syncCfg, "triggerOutDelayUs");
+            if (cJSON_IsNumber(triggerOutDelayItem))
+                ds.triggerOutDelayUs = triggerOutDelayItem->valueint;
+
+            cJSON* framesPerTriggerItem = cJSON_GetObjectItem(syncCfg, "framesPerTrigger");
+            if (cJSON_IsNumber(framesPerTriggerItem))
+                ds.framesPerTrigger = framesPerTriggerItem->valueint;
         }
         config.device_settings.push_back(ds);
     }
@@ -136,6 +166,7 @@ struct DeviceContext {
     std::shared_ptr<ob::Device> device;
     std::shared_ptr<ob::Pipeline> pipeline;
     std::string serial_number;
+    std::string name;
 };
 
 
@@ -214,17 +245,36 @@ void check_input(bool& running, bool& capturing, bool& session_start) {
 }
 
 int main(int argc, char** argv) {
+    char buffer[MAX_PATH];
+    GetCurrentDirectoryA(MAX_PATH, buffer);
+    std::cout << "Current Directory: " << buffer << std::endl;
+
+    for (int i = 0; i < argc; ++i) {// argv の中身をすべて確認
+        std::cout << "argv[" << i << "] = " << argv[i] << std::endl;
+    }
+    std::cout << "=== MultiDeviceSync starting ===" << std::endl;
+
+    // コマンドライン引数のチェックを最初に行う**
     if (argc < 3 || std::string(argv[1]) != "--config") {
-        std::cerr << "使い方: " << argv[0] << " --config config.json\n";
+        std::cerr << "使い方: " << argv << " --config config.json\n";
         return 1;
     }
 
+ 
     CaptureConfig config;
     if (!loadMultiDeviceSyncConfig(argv[2], config)) {
         return 1;
     }
 
     const std::string BASE_OUTPUT_DIR = "C:/Users/user/Desktop/Femto_Captures";
+   
+    try {
+        std::filesystem::create_directories(BASE_OUTPUT_DIR);
+    }
+    catch (const std::filesystem::filesystem_error& e) {
+        std::cerr << "出力ディレクトリ作成エラー: " << e.what() << std::endl;
+        return 1;
+    }
     std::filesystem::create_directories(BASE_OUTPUT_DIR);
 
     ob::Context ctx;
@@ -258,6 +308,7 @@ int main(int argc, char** argv) {
                     DeviceContext dctx;
                     dctx.device = dev;
                     dctx.serial_number = sn;
+                    dctx.name = dev->getDeviceInfo()->name();
                     dctx.pipeline = std::make_shared<ob::Pipeline>(dctx.device);
 
                     // ★ 最初はハード同期として設定

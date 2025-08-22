@@ -1,4 +1,6 @@
-﻿#include <opencv2/opencv.hpp>
+﻿//ArUcoマーカを用いたキャリブレーション
+
+#include <opencv2/opencv.hpp>
 #include <opencv2/aruco.hpp>
 #include <iostream>
 
