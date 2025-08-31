@@ -258,7 +258,7 @@ int main(int argc, char** argv) {
 
     // コマンドライン引数のチェックを最初に行う**
     if (argc < 3 || std::string(argv[1]) != "--config") {
-        std::cerr << "使い方: " << argv << " --config config.json\n";
+        std::cerr << "使い方: " << argv[0] << " --config config.json\n";
         return 1;
     }
 
@@ -360,41 +360,7 @@ int main(int argc, char** argv) {
 
 
         
-        for (size_t i = 0; i < config.device_settings.size(); ++i) {
-            const auto& devCfg = config.device_settings[i];
-            bool found = false;
-            for (size_t j = 0; j < devList->deviceCount(); ++j) {
-                auto dev = devList->getDevice(j);
-                std::string sn = dev->getDeviceInfo()->serialNumber();
-                if (sn == devCfg.sn) {
-                    DeviceContext dctx;
-                    dctx.device = dev;
-                    dctx.serial_number = sn;
-                    dctx.name = dev->getDeviceInfo()->name();
-                    dctx.pipeline = std::make_shared<ob::Pipeline>(dctx.device);
-
-                    // ★ 最初はハード同期として設定
-                    configure_sync_mode_auto(dctx.device, devCfg, true);
-
-                    auto cfg = std::make_shared<ob::Config>();
-                    cfg->enableStream(dctx.pipeline->getStreamProfileList(OB_SENSOR_COLOR)->getProfile(OB_PROFILE_DEFAULT));
-                    cfg->enableStream(dctx.pipeline->getStreamProfileList(OB_SENSOR_DEPTH)->getProfile(OB_PROFILE_DEFAULT));
-                    cfg->enableStream(dctx.pipeline->getStreamProfileList(OB_SENSOR_IR)->getProfile(OB_PROFILE_DEFAULT));
-
-                    dctx.pipeline->start(cfg);
-                    devices.push_back(dctx);
-                    std::cout << "デバイス [" << dctx.serial_number << "] モード: "
-                        << (devCfg.syncMode == OB_MULTI_DEVICE_SYNC_MODE_PRIMARY ? "PRIMARY" :
-                            devCfg.syncMode == OB_MULTI_DEVICE_SYNC_MODE_SECONDARY ? "SECONDARY" : "STANDALONE")
-                        << "\n";
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                std::cerr << "警告: シリアル番号 " << devCfg.sn << " のデバイスが見つかりません\n";
-            }
-        }
+        
         // --- ★ 同期ハブがあるか簡易テスト ---
         {
             bool all_ok = true;
