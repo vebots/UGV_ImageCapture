@@ -299,26 +299,22 @@ int main(int argc, char** argv) {
 
         if (devList->deviceCount() == 0) {
             std::cerr << "カメラが接続されていません → ダミーモード\n";
-
             allowNoCamera = true;
 
-            // ダミーデバイスのセット（2台）
-            DeviceContext dummy1;
-            dummy1.device = nullptr;
-            dummy1.pipeline = nullptr;
-            dummy1.serial_number = "DUMMY_SN_001";
-            dummy1.name = "DUMMY_DEVICE_1";
-            dummy1.isDummy = true;
-            devices.push_back(dummy1);
-
-            DeviceContext dummy2;
-            dummy2.device = nullptr;
-            dummy2.pipeline = nullptr;
-            dummy2.serial_number = "DUMMY_SN_002";
-            dummy2.name = "DUMMY_DEVICE_2";
-            dummy2.isDummy = true;
-            devices.push_back(dummy2);
+            // JSON に従って必要な数のダミーデバイスを作成
+            for (size_t i = 0; i < config.device_settings.size(); ++i) {
+                DeviceContext dummy;
+                dummy.device = nullptr;
+                dummy.pipeline = nullptr;
+                dummy.serial_number = config.device_settings[i].sn.empty()
+                    ? "DUMMY_SN_" + std::to_string(i + 1)
+                    : config.device_settings[i].sn;
+                dummy.name = "DUMMY_DEVICE_" + std::to_string(i + 1);
+                dummy.isDummy = true;
+                devices.push_back(dummy);
+            }
         }
+
 
         // ここでデバイス不足の例外をスキップ
         std::cerr << "allowNoCamera = " << allowNoCamera << std::endl;
