@@ -118,26 +118,34 @@ int main() {
         if (_kbhit() && _getch() == 'q') break;
 
         GGAData gga = serialGetGgaData();
-        std::string utc_time = std::to_string(gga.utc_time);
+        const int CAPTURE_INTERVAL_MS = 200;  // 撮影周期（例：200ms）
+        auto last_capture_time = std::chrono::steady_clock::now();
 
-        if (!utc_time.empty() && utc_time != last_gga_time) {
-            last_gga_time = utc_time;
+        while (running) {
+            if (_kbhit() && _getch() == 'q') break;
 
-            std::vector<std::shared_ptr<ob::FrameSet>> frameSets(DEVICE_COUNT);
-            std::vector<std::thread> threads;
-            for (int i = 0; i < DEVICE_COUNT; ++i) {
-                threads.emplace_back([&frameSets, &devices, i]() {
-                    frameSets[i] = devices[i].pipeline->waitForFrames(100);
-                    });
+            auto now = std::chrono::steady_clock::now();
+            if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_capture_time).count() >= CAPTURE_INTERVAL_MS) {
+                last_capture_time = now;
+
+                // フレーム取得・保存処理の呼び出し
+                std::vector<std::shared_ptr<ob::FrameSet>> frameSets(DEVICE_COUNT);
+                std::vector<std::thread> threads;
+                for (int i = 0; i < DEVICE_COUNT; ++i) {
+                    threads.emplace_back([&frameSets, &devices, i]() {
+                        frameSets[i] = devices[i].pipeline->waitForFrames(100);
+                        });
+                }
+                for (auto& t : threads) t.join();
+
+                // 時間文字列は現在時刻を生成
+                std::string utc_str = current_timestamp_str();
+                save_images(frameSets, devices, session_dir, utc_str);
+                std::cout << "[SAVED] Time: " << utc_str << std::endl;
             }
-            for (auto& t : threads) t.join();
-
-            save_images(frameSets, devices, session_dir, utc_time);
-            std::cout << "[SAVED] UTC: " << utc_time << "\n";
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
 
     for (auto& d : devices) d.pipeline->stop();
     std::cout << "終了しました\n";

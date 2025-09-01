@@ -22,13 +22,14 @@
 #include <condition_variable>
 #include <functional>     
 #include <windows.h>
+#include <queue>
 #include <iostream>
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32__) || defined(__NT__)
 #else
 #include <strings.h>
 #endif
 #define MAX_DEVICE_COUNT 9
-#define CONFIG_FILE "C:\Users\stkhr\source\repos\satakeharuka\fento_2\x64\Debug\fento2_setting.json"
+#define CONFIG_FILE "C:\Users\user\source\repos\satakeharuka\fento_2\x64\Debug\fento2_setting.json"//stkhr or user
 enum class CaptureMode {
     PERIODIC,
     MANUAL
@@ -229,7 +230,7 @@ int main(int argc, char** argv) {
     if (!loadMultiDeviceSyncConfig(argv[2], config)) {
         return 1;
     }
-    const std::string BASE_OUTPUT_DIR = "C:/Users/stkhr/Desktop/Femto_Captures";//stkhr or user
+    const std::string BASE_OUTPUT_DIR = "C:/Users/user/Desktop/Femto_Captures";//stkhr or user
 
     try {
         std::filesystem::create_directories(BASE_OUTPUT_DIR);
