@@ -1,7 +1,7 @@
-﻿
-// Femto Multi-Cam Sync Capture
-// Updated to support JSON device list (up to 6 devices)
-
+﻿// Femto Multi-Cam Sync Capture
+//設定用jsonファイル:fent2_setting.json
+//接続方法：⑥をPRIMARY,①～⑤がSECONDARYになるようにjsonファイルにおいて型番で設定
+//カメラが1台も接続されていない場合はダミーモードを使用
 #include <fstream>
 #include <chrono>
 #include <thread>
@@ -23,28 +23,16 @@
 #include <functional>     
 #include <windows.h>
 #include <iostream>
-
-
-
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32__) || defined(__NT__)
 #else
 #include <strings.h>
 #endif
-
 #define MAX_DEVICE_COUNT 9
 #define CONFIG_FILE "C:\Users\stkhr\source\repos\satakeharuka\fento_2\x64\Debug\fento2_setting.json"
-
-
-
-
-
 enum class CaptureMode {
     PERIODIC,
     MANUAL
 };
-
-
-
 struct DeviceSyncConfig {
     std::string sn;
     ob_multi_device_sync_mode syncMode = OB_MULTI_DEVICE_SYNC_MODE_STANDALONE;
@@ -55,18 +43,12 @@ struct DeviceSyncConfig {
     int triggerOutDelayUs = 0;
     int framesPerTrigger = 0;
 };
-
-
 struct CaptureConfig {
     CaptureMode mode = CaptureMode::PERIODIC;
     int interval_ms = 100;
     int duration_sec = 100;
     std::vector<DeviceSyncConfig> device_settings;
 };
-
-
-
-
 // JSONから同期設定を読み込む
 bool loadMultiDeviceSyncConfig(
     const std::string& jsonFilePath,
@@ -83,7 +65,6 @@ bool loadMultiDeviceSyncConfig(
         std::cerr << "JSONパースエラー\n";
         return false;
     }
-
     // devices 配列の読み込み
     cJSON* devices = cJSON_GetObjectItem(root, "devices");
     if (!cJSON_IsArray(devices)) {
@@ -91,14 +72,11 @@ bool loadMultiDeviceSyncConfig(
         cJSON_Delete(root);
         return false;
     }
-
     int devCount = cJSON_GetArraySize(devices);
     for (int i = 0; i < devCount; ++i) {
         cJSON* devObj = cJSON_GetArrayItem(devices, i);
         if (!cJSON_IsObject(devObj)) continue;
-
         DeviceSyncConfig ds;
-
         // sn
         cJSON* snItem = cJSON_GetObjectItem(devObj, "sn");
         if (cJSON_IsString(snItem)) {
@@ -107,7 +85,6 @@ bool loadMultiDeviceSyncConfig(
         else {
             continue;
         }
-
         // syncConfig
         cJSON* syncCfg = cJSON_GetObjectItem(devObj, "syncConfig");
         if (cJSON_IsObject(syncCfg)) {
@@ -121,7 +98,6 @@ bool loadMultiDeviceSyncConfig(
                 else
                     ds.syncMode = OB_MULTI_DEVICE_SYNC_MODE_STANDALONE;
             }
-
             cJSON* depthDelayItem = cJSON_GetObjectItem(syncCfg, "depthDelayUs");
             if (cJSON_IsNumber(depthDelayItem)) {
                 ds.depthDelayUs = depthDelayItem->valueint;
@@ -131,37 +107,29 @@ bool loadMultiDeviceSyncConfig(
                 ds.depthDelayUs = 0; // デフォルト
             }
 
-        
             cJSON* colorDelayItem = cJSON_GetObjectItem(syncCfg, "colorDelayUs");
             if (cJSON_IsNumber(colorDelayItem))
                 ds.colorDelayUs = colorDelayItem->valueint;
-
             cJSON* trigger2ImageDelayItem = cJSON_GetObjectItem(syncCfg, "trigger2ImageDelayUs");
             if (cJSON_IsNumber(trigger2ImageDelayItem))
                 ds.trigger2ImageDelayUs = trigger2ImageDelayItem->valueint;
-
             cJSON* triggerOutEnableItem = cJSON_GetObjectItem(syncCfg, "triggerOutEnable");
             if (cJSON_IsBool(triggerOutEnableItem))
                 ds.triggerOutEnable = cJSON_IsTrue(triggerOutEnableItem);
-
             cJSON* triggerOutDelayItem = cJSON_GetObjectItem(syncCfg, "triggerOutDelayUs");
             if (cJSON_IsNumber(triggerOutDelayItem))
                 ds.triggerOutDelayUs = triggerOutDelayItem->valueint;
-
             cJSON* framesPerTriggerItem = cJSON_GetObjectItem(syncCfg, "framesPerTrigger");
             if (cJSON_IsNumber(framesPerTriggerItem))
                 ds.framesPerTrigger = framesPerTriggerItem->valueint;
         }
         config.device_settings.push_back(ds);
     }
-
     cJSON_Delete(root);
     return true;
 }
-
 // ハード同期 or ソフト同期を判定するフラグ
 bool g_useHardwareSync = true;
-
 struct DeviceContext {
     std::shared_ptr<ob::Device> device;
     std::shared_ptr<ob::Pipeline> pipeline;
@@ -169,8 +137,6 @@ struct DeviceContext {
     std::string name;
     bool isDummy = false;
 };
-
-
 //同期設定
 void configure_sync_mode_auto(std::shared_ptr<ob::Device> device,
     const DeviceSyncConfig& cfg,
@@ -192,7 +158,6 @@ void configure_sync_mode_auto(std::shared_ptr<ob::Device> device,
     }
     device->setMultiDeviceSyncConfig(syncConfig);
 }
-
 void save_images(const std::vector<std::shared_ptr<ob::FrameSet>>& frameSets,
     const std::string& output_dir,
     const std::vector<DeviceContext>& devices)
@@ -202,20 +167,16 @@ void save_images(const std::vector<std::shared_ptr<ob::FrameSet>>& frameSets,
     std::time_t now_time_t = std::chrono::system_clock::to_time_t(now_sys);
     std::tm tm;
     localtime_s(&tm, &now_time_t);
-
     char timestamp[64];
     std::strftime(timestamp, sizeof(timestamp), "%Y%m%d_%H%M%S", &tm);
     int ms_part = ms % 1000;
-
     for (size_t i = 0; i < frameSets.size(); ++i) {
         if (!frameSets[i]) continue;
-
         auto colorFrame = frameSets[i]->colorFrame();
         auto depthFrame = frameSets[i]->depthFrame();
         auto irFrame = frameSets[i]->irFrame();
         std::string device_dir = output_dir + "/" + devices[i].serial_number;
         std::string time_str = std::string(timestamp) + std::to_string(ms_part);
-
         if (colorFrame) {
             std::ofstream(device_dir + "/" + time_str + "_color.jpg", std::ios::binary)
                 .write(reinterpret_cast<const char*>(colorFrame->data()), colorFrame->dataSize());
@@ -230,7 +191,6 @@ void save_images(const std::vector<std::shared_ptr<ob::FrameSet>>& frameSets,
         }
     }
 }
-
 void check_input(bool& running, bool& capturing, bool& session_start) {
     if (_kbhit()) {
         int ch = _getch();
@@ -244,41 +204,33 @@ void check_input(bool& running, bool& capturing, bool& session_start) {
         }
     }
 }
-
 int main(int argc, char** argv) {
     std::vector<DeviceContext> devices;
     char buffer[MAX_PATH];
     GetCurrentDirectoryA(MAX_PATH, buffer);
     std::cout << "Current Directory: " << buffer << std::endl;
-
     for (int i = 0; i < argc; ++i) {// argv の中身をすべて確認
         std::cout << "argv[" << i << "] = " << argv[i] << std::endl;
     }
     std::cout << "=== MultiDeviceSync starting ===" << std::endl;
-
     // コマンドライン引数のチェックを最初に行う**
     if (argc < 3 || std::string(argv[1]) != "--config") {
         std::cerr << "使い方: " << argv[0] << " --config config.json\n";
         return 1;
     }
-
     //dllの存在チェック
-  
-
     if (!std::filesystem::exists("extensions/frameprocessor/ob_frame_processor.dll")) {
         std::cerr << "[ERROR] Missing ob_frame_processor.dll" << std::endl;
     }
     if (!std::filesystem::exists("extensions/depthengine/depthengine.dll")) {
         std::cerr << "[ERROR] Missing depthengine.dll" << std::endl;
     }
- 
     CaptureConfig config;
     if (!loadMultiDeviceSyncConfig(argv[2], config)) {
         return 1;
     }
-
     const std::string BASE_OUTPUT_DIR = "C:/Users/stkhr/Desktop/Femto_Captures";//stkhr or user
-   
+
     try {
         std::filesystem::create_directories(BASE_OUTPUT_DIR);
     }
@@ -287,20 +239,15 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::filesystem::create_directories(BASE_OUTPUT_DIR);
-
     ob::Context ctx;
     ctx.setLoggerSeverity(OB_LOG_SEVERITY_WARN);
-
     try {
         //カメラの接続チェック
         bool allowNoCamera = false;
-
         auto devList = ctx.queryDeviceList();
-
         if (devList->deviceCount() == 0) {
             std::cerr << "カメラが接続されていません → ダミーモード\n";
             allowNoCamera = true;
-
             // JSON に従って必要な数のダミーデバイスを作成
             for (size_t i = 0; i < config.device_settings.size(); ++i) {
                 DeviceContext dummy;
@@ -314,11 +261,8 @@ int main(int argc, char** argv) {
                 devices.push_back(dummy);
             }
         }
-
-
         // ここでデバイス不足の例外をスキップ
         std::cerr << "allowNoCamera = " << allowNoCamera << std::endl;
-
         if (!allowNoCamera) {
             for (size_t i = 0; i < config.device_settings.size(); ++i) {
                 const auto& devCfg = config.device_settings[i];
@@ -332,14 +276,11 @@ int main(int argc, char** argv) {
                         dctx.serial_number = sn;
                         dctx.name = dev->getDeviceInfo()->name();
                         dctx.pipeline = std::make_shared<ob::Pipeline>(dctx.device);
-
                         configure_sync_mode_auto(dctx.device, devCfg, true);
-
                         auto cfg = std::make_shared<ob::Config>();
                         cfg->enableStream(dctx.pipeline->getStreamProfileList(OB_SENSOR_COLOR)->getProfile(OB_PROFILE_DEFAULT));
                         cfg->enableStream(dctx.pipeline->getStreamProfileList(OB_SENSOR_DEPTH)->getProfile(OB_PROFILE_DEFAULT));
                         cfg->enableStream(dctx.pipeline->getStreamProfileList(OB_SENSOR_IR)->getProfile(OB_PROFILE_DEFAULT));
-
                         dctx.pipeline->start(cfg);
                         devices.push_back(dctx);
                         found = true;
@@ -352,15 +293,10 @@ int main(int argc, char** argv) {
             }
         }
         else {
-            // ダミーデバイス時は既に devices に 2台入っているので何もしない
         }
 
 
-        
 
-
-        
-        
         // --- ★ 同期ハブがあるか簡易テスト ---
         {
             bool all_ok = true;
@@ -370,7 +306,6 @@ int main(int argc, char** argv) {
                         << " is dummy, skipping sync check." << std::endl;
                     continue;
                 }
-
                 try {
                     auto frames = dev.pipeline->waitForFrames(500);
                     if (!frames) {
@@ -388,10 +323,8 @@ int main(int argc, char** argv) {
                 }
             }
         }
-
         bool running = true, capturing = false, session_start = false;
         std::string current_session_dir;
-
         while (running) {
             check_input(running, capturing, session_start);
             if (session_start) {
@@ -404,17 +337,14 @@ int main(int argc, char** argv) {
                 std::filesystem::create_directories(current_session_dir);
                 for (auto& dev : devices)
                     std::filesystem::create_directories(current_session_dir + "/" + dev.serial_number);
-
                 capturing = true;
                 session_start = false;
                 auto start_time = std::chrono::steady_clock::now();
                 auto last_save = start_time;
-
                 while (capturing && running) {
                     check_input(running, capturing, session_start);
                     std::vector<std::shared_ptr<ob::FrameSet>> frames;
                     bool all_valid = true;
-
                     for (size_t i = 0; i < devices.size(); ++i) {
                         if (!devices[i].pipeline) {
                             // ダミーデバイスならスキップ
@@ -425,13 +355,11 @@ int main(int argc, char** argv) {
                         if (!fs) { all_valid = false; break; }
                         frames.push_back(fs);
                     }
-
                     auto now = std::chrono::steady_clock::now();
                     if (all_valid && std::chrono::duration_cast<std::chrono::milliseconds>(now - last_save).count() >= config.interval_ms) {
                         save_images(frames, current_session_dir, devices);
                         last_save = now;
                     }
-
                     if (config.mode == CaptureMode::PERIODIC &&
                         std::chrono::duration_cast<std::chrono::seconds>(now - start_time).count() >= config.duration_sec) {
                         std::cout << "指定時間終了\n";
@@ -443,13 +371,12 @@ int main(int argc, char** argv) {
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-
         for (auto& dev : devices) {
             if (dev.pipeline) dev.pipeline->stop();
         }
     }
-    
-    
+
+
     catch (const ob::Error& e) {
         std::cerr << "OBエラー: " << e.getMessage() << std::endl;
         std::cerr << "Enterキーを押して終了してください。" << std::endl;
@@ -462,6 +389,5 @@ int main(int argc, char** argv) {
         std::cin.get();
         return 1;
     }
-
     return 0;
 }
