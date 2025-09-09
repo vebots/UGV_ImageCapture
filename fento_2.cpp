@@ -12,7 +12,7 @@
 
 #include "ObSensor.hpp"
 
-#include "serial_read.h"
+//#include "serial_read.h"
 
 enum class CaptureMode {
     PERIODIC,
@@ -21,9 +21,9 @@ enum class CaptureMode {
 
 struct CaptureConfig {
     CaptureMode mode = CaptureMode::PERIODIC;
-    int interval_ms = 100;
-    int duration_sec = 100;
-    int device_count = 3;   //デバイス数
+    int interval_ms = 50;
+    int duration_sec = 1800;
+    int device_count = 6;   //デバイス数
 };
 
 CaptureConfig parse_arguments(int argc, char** argv) {
@@ -72,6 +72,7 @@ void save_images(const std::vector<std::shared_ptr<ob::FrameSet>>& frameSets,
 
         auto colorFrame = frameSets[i]->colorFrame();
         auto depthFrame = frameSets[i]->depthFrame();
+        auto irFrame = frameSets[i]->irFrame();
         std::string device_name = devices[i].serial_number;
         std::string device_dir = output_dir + "/" + device_name;
 
@@ -87,6 +88,12 @@ void save_images(const std::vector<std::shared_ptr<ob::FrameSet>>& frameSets,
             std::string depth_path = device_dir + "/" + time_str + "_depth.bin";
             std::ofstream(depth_path, std::ios::binary)
                 .write(reinterpret_cast<const char*>(depthFrame->data()), depthFrame->dataSize());
+        }
+
+        if (irFrame) {
+            std::string ir_path = device_dir + "/" + time_str + "_ir.jpg";
+            std::ofstream(ir_path, std::ios::binary)
+                .write(reinterpret_cast<const char*>(irFrame->data()), irFrame->dataSize());
         }
     }
 }
@@ -112,16 +119,16 @@ int main(int argc, char** argv) {
     // Additional GNSS
     char port[16] = "COM3";
     int baud_rate = 115200;
-    int sensorType = SERIAL_READ_DLL_GNSS;
-    GGAData gga = { 0 };
+    //int sensorType = SERIAL_READ_DLL_GNSS;
+    //GGAData gga = { 0 };
 
-    int serial_ok = serialInit(port, baud_rate, sensorType); // Start GNSS read
-    if (serial_ok < 1) {
-        std::cout << "Cannot init serial" << std::endl;
-    }
-    else {
-        std::cout << "Init serial" << std::endl;
-    }
+    //int serial_ok = serialInit(port, baud_rate, sensorType); // Start GNSS read
+    //if (serial_ok < 1) {
+    //    std::cout << "Cannot init serial" << std::endl;
+    //}
+    //else {
+    //    std::cout << "Init serial" << std::endl;
+    //}
 
 
     const std::string BASE_OUTPUT_DIR = "C:/Users/user/Desktop/Femto_Captures";
@@ -159,9 +166,13 @@ int main(int argc, char** argv) {
             config_stream->enableStream(
                 ctx.pipeline->getStreamProfileList(OB_SENSOR_COLOR)->getProfile(OB_PROFILE_DEFAULT)
             );
-            config_stream->enableStream(
+            /*config_stream->enableStream(
                 ctx.pipeline->getStreamProfileList(OB_SENSOR_DEPTH)->getProfile(OB_PROFILE_DEFAULT)
-            );
+            );*/
+            //config_stream->enableStream(
+            //    ctx.pipeline->getStreamProfileList(OB_SENSOR_IR)->getProfile(OB_PROFILE_DEFAULT)
+            //);
+
 
             ctx.pipeline->start(config_stream);
             devices.push_back(ctx);
