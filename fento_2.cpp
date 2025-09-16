@@ -21,9 +21,9 @@ enum class CaptureMode {
 
 struct CaptureConfig {
     CaptureMode mode = CaptureMode::PERIODIC;
-    int interval_ms = 50;
-    int duration_sec = 1800;
-    int device_count = 6;   //デバイス数
+    int interval_ms = 50; // 20 fps
+    int duration_sec = 1800; // 30 min.
+    int device_count = 3;   //デバイス数
 };
 
 CaptureConfig parse_arguments(int argc, char** argv) {
@@ -166,12 +166,12 @@ int main(int argc, char** argv) {
             config_stream->enableStream(
                 ctx.pipeline->getStreamProfileList(OB_SENSOR_COLOR)->getProfile(OB_PROFILE_DEFAULT)
             );
-            /*config_stream->enableStream(
+            config_stream->enableStream(
                 ctx.pipeline->getStreamProfileList(OB_SENSOR_DEPTH)->getProfile(OB_PROFILE_DEFAULT)
-            );*/
-            //config_stream->enableStream(
-            //    ctx.pipeline->getStreamProfileList(OB_SENSOR_IR)->getProfile(OB_PROFILE_DEFAULT)
-            //);
+            );
+            config_stream->enableStream(
+                ctx.pipeline->getStreamProfileList(OB_SENSOR_IR)->getProfile(OB_PROFILE_DEFAULT)
+            );
 
 
             ctx.pipeline->start(config_stream);
