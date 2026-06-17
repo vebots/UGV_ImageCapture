@@ -9,42 +9,29 @@
 #include <ctime>
 #include <conio.h>
 #include <vector>
+#include <sstream>
+#include <iomanip>
+#include <opencv2/opencv.hpp>
+
+#include <windows.h> // getExeDir
 
 #include "ObSensor.hpp"
+#include "ObSensor.h" 
 
-//#include "serial_read.h"
+#include "serial_read.h"
+#include "lawicel_can.h"
 
-enum class CaptureMode {
-    PERIODIC,
-    MANUAL
-};
+//enum class CaptureMode {
+//    PERIODIC,
+//    MANUAL
+//};
 
-struct CaptureConfig {
-    CaptureMode mode = CaptureMode::PERIODIC;
-    int interval_ms = 50; // 20 fps
-    int duration_sec = 1800; // 30 min.
-    int device_count = 3;   //デバイス数
-};
-
-CaptureConfig parse_arguments(int argc, char** argv) {
-    CaptureConfig config;
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "--mode" && i + 1 < argc) {
-            config.mode = (argv[++i] == "manual") ? CaptureMode::MANUAL : CaptureMode::PERIODIC;
-        }
-        else if (arg == "--interval" && i + 1 < argc) {
-            config.interval_ms = std::stoi(argv[++i]);
-        }
-        else if (arg == "--duration" && i + 1 < argc) {
-            config.duration_sec = std::stoi(argv[++i]);
-        }
-        else if (arg == "--devices" && i + 1 < argc) {
-            config.device_count = std::stoi(argv[++i]);
-        }
-    }
-    return config;
-}
+//struct CaptureConfig {
+//    //CaptureMode mode = CaptureMode::PERIODIC;
+//    int interval_ms = 50; // 20 fps
+//    //int duration_sec = 1800; // 30 min.
+//    int device_count = 1;   //デバイス数
+//};
 
 struct DeviceContext {
     std::shared_ptr<ob::Device> device;
@@ -55,7 +42,13 @@ struct DeviceContext {
 void save_images(const std::vector<std::shared_ptr<ob::FrameSet>>& frameSets,
     const std::chrono::steady_clock::time_point& now,
     const std::string& output_dir,
-    const std::vector<DeviceContext>& devices)
+    const std::vector<DeviceContext>& devices,
+    std::ofstream& ofs,
+    const GGAData& gga,
+    const double& time,
+    const double& lat, 
+    const double& lon,
+    const vnymr& ymr)
 {
     auto now_sys = std::chrono::system_clock::now();
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now_sys.time_since_epoch()).count();
@@ -66,6 +59,7 @@ void save_images(const std::vector<std::shared_ptr<ob::FrameSet>>& frameSets,
     char timestamp[64];
     std::strftime(timestamp, sizeof(timestamp), "%Y%m%d_%H%M%S", &tm);
     int ms_part = ms % 1000;
+    std::string time_str = std::string(timestamp) + std::to_string(ms_part);
 
     for (size_t i = 0; i < frameSets.size(); ++i) {
         if (!frameSets[i]) continue;
@@ -76,26 +70,35 @@ void save_images(const std::vector<std::shared_ptr<ob::FrameSet>>& frameSets,
         std::string device_name = devices[i].serial_number;
         std::string device_dir = output_dir + "/" + device_name;
 
-        std::string time_str = std::string(timestamp) + std::to_string(ms_part);
-
         if (colorFrame) {
             std::string color_path = device_dir + "/" + time_str + "_color.jpg";
+            //cv::Mat frame(height, width, CV_8UC3, (void*)colorFrame->data());
+            //cv::imwrite(color_path, frame);
             std::ofstream(color_path, std::ios::binary)
                 .write(reinterpret_cast<const char*>(colorFrame->data()), colorFrame->dataSize());
         }
 
         if (depthFrame) {
-            std::string depth_path = device_dir + "/" + time_str + "_depth.bin";
+            std::string depth_path = device_dir + "/" + time_str + "_depth.y16";
             std::ofstream(depth_path, std::ios::binary)
                 .write(reinterpret_cast<const char*>(depthFrame->data()), depthFrame->dataSize());
         }
 
         if (irFrame) {
-            std::string ir_path = device_dir + "/" + time_str + "_ir.jpg";
+            std::string ir_path = device_dir + "/" + time_str + "_ir.y16";
             std::ofstream(ir_path, std::ios::binary)
                 .write(reinterpret_cast<const char*>(irFrame->data()), irFrame->dataSize());
         }
     }
+
+    ofs << time_str << ","
+        << std::fixed << std::setprecision(2) << time << ","
+        << std::fixed << std::setprecision(8) << lat << ","
+        << std::fixed << std::setprecision(8) << lon << ","
+        << std::fixed << std::setprecision(3) << gga.antenna_height << ","
+        << std::fixed << std::setprecision(0) << gga.status << ","
+        << std::fixed << std::setprecision(2) << ymr.yaw << "," << ymr.pitch << "," << ymr.roll << std::endl;
+
 }
 
 void check_input(bool& running, bool& capturing, bool& session_start) {
@@ -114,32 +117,66 @@ void check_input(bool& running, bool& capturing, bool& session_start) {
     }
 }
 
-int main(int argc, char** argv) {
+std::string getExeDir() {
+    char fullPath[MAX_PATH];
+    GetModuleFileNameA(NULL, fullPath, MAX_PATH);
+    std::string path(fullPath);
+    // 最後の'\\'（または'/'）以降を削除してディレクトリのみ取得
+    size_t pos = path.find_last_of("\\/");
+    return (pos == std::string::npos) ? "" : path.substr(0, pos);
+}
+
+bool traditionalCapture(int gnssCom, int imuCom, bool gnssConnect, bool imuConnect, int device_count) {
 
     // Additional GNSS
-    char port[16] = "COM3";
+    char gnss_port[16];
+    char imu_port[16];
+
+    // int型のCOM番号から"COMxx"形式の文字列を生成
+    std::string gnssStr = "COM" + std::to_string(gnssCom);
+    std::string imuStr = "COM" + std::to_string(imuCom);
+
+    // std::stringからchar配列に変換
+    strcpy(gnss_port, gnssStr.c_str());
+    strcpy(imu_port, imuStr.c_str());
+
     int baud_rate = 115200;
-    //int sensorType = SERIAL_READ_DLL_GNSS;
-    //GGAData gga = { 0 };
 
-    //int serial_ok = serialInit(port, baud_rate, sensorType); // Start GNSS read
-    //if (serial_ok < 1) {
-    //    std::cout << "Cannot init serial" << std::endl;
-    //}
-    //else {
-    //    std::cout << "Init serial" << std::endl;
-    //}
+    if (gnssConnect) {
+        int gnss_ok = serialInit(gnss_port, baud_rate, SERIAL_READ_DLL_GNSS); // Start GNSS read
+        if (gnss_ok < 1) {
+            std::cout << "Cannot init gnss" << std::endl;
+        }
+        else {
+            std::cout << "Init gnss" << std::endl;
+        }
+    }
+    GGAData gga = { 0 };
 
+    if (imuConnect) {
+        int imu_ok = serialInit(imu_port, baud_rate, SERIAL_READ_DLL_IMU); // Start IMU read
+        if (imu_ok < 1) {
+            std::cout << "Cannot init imu" << std::endl;
+        }
+        else {
+            std::cout << "Init imu" << std::endl;
+        }
+    }
+    vnymr ymr = { 0 };
 
-    const std::string BASE_OUTPUT_DIR = "C:/Users/user/Desktop/Femto_Captures";
+    //const std::string BASE_OUTPUT_DIR = "D:/Dropbox/Public/Program/Femto/x64/Debug/Femto_Captures";
+    const std::string BASE_OUTPUT_DIR = getExeDir();
     std::string current_session_dir;
 
-    CaptureConfig config = parse_arguments(argc, argv);
 
-    std::cout << "デバイス数: " << config.device_count << std::endl;
-    std::cout << "撮影モード: " << (config.mode == CaptureMode::PERIODIC ? "周期" : "手動") << std::endl;
-    std::cout << "撮影周期: " << config.interval_ms << " ms" << std::endl;
-    std::cout << "撮影時間: " << config.duration_sec << " 秒" << std::endl;
+
+    int interval_ms = 50;
+
+    uint32_t width = 3840, height = 2160, fps = 30;
+
+    std::cout << "デバイス数: " << device_count << std::endl;
+    std::cout << "撮影モード: " << width << " x " << height << " " << fps << " fps" << std::endl;
+    std::cout << "保存周期 > " << interval_ms << " ms" << std::endl;
     std::cout << "保存先: " << BASE_OUTPUT_DIR << std::endl;
     std::cout << "操作: Enterで開始, Spaceで停止, qで終了\n";
 
@@ -148,36 +185,108 @@ int main(int argc, char** argv) {
     ob::Context ctx;
     ctx.setLoggerSeverity(OB_LOG_SEVERITY_WARN);
 
+    /*uint32_t desired_width = 3840;
+    uint32_t desired_height = 2160;
+    uint32_t desired_fps = 30;*/
+
+    std::ofstream cam_param;
+
     try {
         auto devList = ctx.queryDeviceList();
-        if (devList->deviceCount() < config.device_count) {
+        if (devList->deviceCount() < device_count) {
             throw std::runtime_error("接続デバイスが不足しています: "
-                + std::to_string(devList->deviceCount()) + "/" + std::to_string(config.device_count));
+                + std::to_string(devList->deviceCount()) + "/" + std::to_string(device_count));
         }
 
         std::vector<DeviceContext> devices;
-        for (int i = 0; i < config.device_count; ++i) {
+        for (int i = 0; i < device_count; ++i) {
             DeviceContext ctx;
             ctx.device = devList->getDevice(i);
             ctx.serial_number = ctx.device->getDeviceInfo()->serialNumber();
             ctx.pipeline = std::make_shared<ob::Pipeline>(ctx.device);
 
-            auto config_stream = std::make_shared<ob::Config>();
-            config_stream->enableStream(
-                ctx.pipeline->getStreamProfileList(OB_SENSOR_COLOR)->getProfile(OB_PROFILE_DEFAULT)
-            );
-            config_stream->enableStream(
-                ctx.pipeline->getStreamProfileList(OB_SENSOR_DEPTH)->getProfile(OB_PROFILE_DEFAULT)
-            );
-            config_stream->enableStream(
-                ctx.pipeline->getStreamProfileList(OB_SENSOR_IR)->getProfile(OB_PROFILE_DEFAULT)
-            );
 
+            auto config_stream = std::make_shared<ob::Config>();
+
+            config_stream->enableVideoStream(OB_STREAM_COLOR, width, height, fps, OB_FORMAT_MJPG);
+
+            config_stream->enableVideoStream(OB_STREAM_DEPTH, 512, 512, fps, OB_FORMAT_Y16);
+
+            config_stream->enableVideoStream(OB_STREAM_IR, 512, 512, fps, OB_FORMAT_Y16);
 
             ctx.pipeline->start(config_stream);
             devices.push_back(ctx);
 
             std::cout << "デバイス" << i << " シリアル番号: " << ctx.serial_number << std::endl;
+
+            // camera param
+            try {
+                OBCameraParam cameraParam = ctx.pipeline->getCameraParam();
+                std::string s = ctx.serial_number + "_param.csv";
+                cam_param.open(s);
+                cam_param << "rotation matrix" << std::endl;
+                cam_param << "rot[0]," << cameraParam.transform.rot[0] << std::endl;
+                cam_param << "rot[1]," << cameraParam.transform.rot[1] << std::endl;
+                cam_param << "rot[2]," << cameraParam.transform.rot[2] << std::endl;
+                cam_param << "rot[3]," << cameraParam.transform.rot[3] << std::endl;
+                cam_param << "rot[4]," << cameraParam.transform.rot[4] << std::endl;
+                cam_param << "rot[5]," << cameraParam.transform.rot[5] << std::endl;
+                cam_param << "rot[6]," << cameraParam.transform.rot[6] << std::endl;
+                cam_param << "rot[7]," << cameraParam.transform.rot[7] << std::endl;
+                cam_param << "rot[8]," << cameraParam.transform.rot[8] << std::endl;
+                cam_param << "trans[0]," << cameraParam.transform.trans[0] << std::endl;
+                cam_param << "trans[1]," << cameraParam.transform.trans[1] << std::endl;
+                cam_param << "trans[2]," << cameraParam.transform.trans[2] << std::endl;
+                cam_param << std::endl;
+                cam_param << "rgb intricsic" << std::endl;
+                cam_param << "cx," << cameraParam.rgbIntrinsic.cx << std::endl;
+                cam_param << "cy," << cameraParam.rgbIntrinsic.cy << std::endl;
+                cam_param << "fx," << cameraParam.rgbIntrinsic.fx << std::endl;
+                cam_param << "fy," << cameraParam.rgbIntrinsic.fy << std::endl;
+                cam_param << "height," << cameraParam.rgbIntrinsic.height << std::endl;
+                cam_param << "width," << cameraParam.rgbIntrinsic.width << std::endl;
+                cam_param << std::endl;
+                cam_param << "rgb distortion" << std::endl;
+                cam_param << "model," << cameraParam.rgbDistortion.model << std::endl;
+                cam_param << "k1," << cameraParam.rgbDistortion.k1 << std::endl;
+                cam_param << "k2," << cameraParam.rgbDistortion.k2 << std::endl;
+                cam_param << "k3," << cameraParam.rgbDistortion.k3 << std::endl;
+                cam_param << "k4," << cameraParam.rgbDistortion.k4 << std::endl;
+                cam_param << "k5," << cameraParam.rgbDistortion.k5 << std::endl;
+                cam_param << "k6," << cameraParam.rgbDistortion.k6 << std::endl;
+                cam_param << "p1," << cameraParam.rgbDistortion.p1 << std::endl;
+                cam_param << "p2," << cameraParam.rgbDistortion.p2 << std::endl;
+                cam_param << std::endl;
+                cam_param << "depth intricsic" << std::endl;
+                cam_param << "cx," << cameraParam.depthIntrinsic.cx << std::endl;
+                cam_param << "cy," << cameraParam.depthIntrinsic.cy << std::endl;
+                cam_param << "fx," << cameraParam.depthIntrinsic.fx << std::endl;
+                cam_param << "fy," << cameraParam.depthIntrinsic.fy << std::endl;
+                cam_param << "height," << cameraParam.depthIntrinsic.height << std::endl;
+                cam_param << "width," << cameraParam.depthIntrinsic.width << std::endl;
+                cam_param << std::endl;
+                cam_param << "depth distortion" << std::endl;
+                cam_param << "model," << cameraParam.depthDistortion.model << std::endl;
+                cam_param << "k1," << cameraParam.depthDistortion.k1 << std::endl;
+                cam_param << "k2," << cameraParam.depthDistortion.k2 << std::endl;
+                cam_param << "k3," << cameraParam.depthDistortion.k3 << std::endl;
+                cam_param << "k4," << cameraParam.depthDistortion.k4 << std::endl;
+                cam_param << "k5," << cameraParam.depthDistortion.k5 << std::endl;
+                cam_param << "k6," << cameraParam.depthDistortion.k6 << std::endl;
+                cam_param << "p1," << cameraParam.depthDistortion.p1 << std::endl;
+                cam_param << "p2," << cameraParam.depthDistortion.p2 << std::endl;
+                cam_param << std::endl;
+                cam_param << "is mirrored" << std::endl;
+                cam_param << "bool," << cameraParam.isMirrored << std::endl;
+                cam_param << std::endl;
+                cam_param.close();
+
+            }
+            catch (const ob::Error& e) {
+                std::cerr << "Error: " << e.getMessage() << std::endl;
+                //return 1;
+            }
+
         }
 
         bool running = true;
@@ -186,9 +295,21 @@ int main(int argc, char** argv) {
 
         while (running) {
 
-            // GNSS
+            //// GNSS IMU
             //gga = serialGetGgaData();
-            //std::cout << gga.header << "," << gga.latitude << "," << gga.longitude << std::endl;
+            //double time = correctTime(gga.utc_time);
+            //double lat = correctAngle(gga.latitude);
+            //double lon = correctAngle(gga.longitude);
+            //std::cout << std::fixed << std::setprecision(2) << time << "," 
+            //    << std::fixed << std::setprecision(8) << lat << "," 
+            //    << std::fixed << std::setprecision(8) << lon << "," 
+            //    << std::fixed << std::setprecision(3) << gga.antenna_height << ","
+            //    << std::fixed << std::setprecision(0) << gga.status 
+            //    << std::endl;
+
+            //ymr = serialGetVnymrData();
+            //std::cout << std::fixed << std::setprecision(2) << ymr.yaw << "," << ymr.pitch << "," << ymr.roll << std::endl;
+
 
             check_input(running, capturing, session_start);
 
@@ -200,6 +321,11 @@ int main(int argc, char** argv) {
                 std::strftime(buf, sizeof(buf), "%Y%m%d_%H%M%S", &tm);
                 current_session_dir = BASE_OUTPUT_DIR + "/" + buf;
                 std::filesystem::create_directories(current_session_dir);
+
+                // Record GNSS IMU
+                std::string ofsname = current_session_dir + "/gnss_imu_record.txt";
+                std::ofstream ofs(ofsname);
+
 
                 for (const auto& dev : devices) {
                     std::string dev_dir = current_session_dir + "/" + dev.serial_number;
@@ -215,6 +341,18 @@ int main(int argc, char** argv) {
                 auto last_save = start_time;
 
                 while (capturing && running) {
+
+                    // GNSS IMU
+                    gga = serialGetGgaData();
+                    double time = correctTime(gga.utc_time);
+                    double lat = correctAngle(gga.latitude);
+                    double lon = correctAngle(gga.longitude);
+
+                    ymr = serialGetVnymrData();
+                    std::cout << std::fixed << std::setprecision(2) << time << ","
+                        << std::fixed << std::setprecision(0) << gga.status << ","
+                        << std::fixed << std::setprecision(2) << ymr.yaw << "," << ymr.pitch << "," << ymr.roll << std::endl;
+
                     check_input(running, capturing, session_start);
 
                     std::vector<std::shared_ptr<ob::FrameSet>> frameSets;
@@ -232,21 +370,248 @@ int main(int argc, char** argv) {
                         }
                         frameSets.push_back(frameSet);
                     }
-
                     auto now = std::chrono::steady_clock::now();
 
                     if (all_frames_valid) {
                         auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_save).count();
-                        if (elapsed >= config.interval_ms) {
-                            save_images(frameSets, now, current_session_dir, devices);
+                        if (elapsed >= interval_ms) {
+                            save_images(frameSets, now, current_session_dir, devices,
+                                ofs, gga, time, lat, lon, ymr);
                             last_save = now;
                         }
                     }
 
-                    auto total_elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - start_time).count();
-                    if (config.mode == CaptureMode::PERIODIC && total_elapsed >= config.duration_sec) {
-                        std::cout << "指定時間に達しました\n";
-                        capturing = false;
+                    /* auto total_elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - start_time).count();
+                     if (config.mode == CaptureMode::PERIODIC && total_elapsed >= config.duration_sec) {
+                         std::cout << "指定時間に達しました\n";
+                         capturing = false;
+                     }*/
+
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+
+                std::cout << "セッション終了\n";
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+
+        for (auto& dev : devices) {
+            dev.pipeline->stop();
+        }
+    }
+    catch (const ob::Error& e) {
+        std::cerr << "Error: " << e.getMessage() << std::endl;
+        return 1;
+    }
+    catch (const std::exception& e) {
+        std::cerr << "Error: " << e.what() << std::endl;
+        return 1;
+    }
+
+    return true;
+}
+
+bool CanTriggerCapture(int device_count) {
+
+    std::string canusbID = "";
+    LPCSTR szID = canusbID.c_str(); // Serial number for adapter or NULL to open the first found.
+    if (canusbID == "NULL") {
+        szID = NULL;
+    }
+
+    // Directly use lawicel API
+    LPCSTR szBitrate = "500"; // "500" for 500kbps
+    _u32 acceptance_code = CANUSB_ACCEPTANCE_CODE_ALL;
+    _u32 acceptance_mask = CANUSB_ACCEPTANCE_MASK_ALL;
+    _u32 flags = CANUSB_FLAG_BLOCK;
+    CANHANDLE hCAN = canusb_Open(szID, szBitrate, acceptance_code, acceptance_mask, flags);
+    if (hCAN < 1) {
+        return false;
+    }
+    // Added timeout
+    _u32 receiveTimeout = 1000;
+    _u32 transmitTimeout = 1000;
+    canusb_SetTimeouts(hCAN, receiveTimeout, transmitTimeout);
+
+
+    const std::string BASE_OUTPUT_DIR = getExeDir();
+    std::string current_session_dir;
+
+    uint32_t width = 3840, height = 2160, fps = 30;
+
+    std::cout << "デバイス数: " << device_count << std::endl;
+    std::cout << "撮影モード: " << width << " x " << height << " " << fps << " fps" << std::endl;
+    std::cout << "保存先: " << BASE_OUTPUT_DIR << std::endl;
+    
+    std::filesystem::create_directories(BASE_OUTPUT_DIR);
+
+    ob::Context ctx;
+    ctx.setLoggerSeverity(OB_LOG_SEVERITY_WARN);
+
+
+    std::ofstream cam_param;
+
+    try {
+        auto devList = ctx.queryDeviceList();
+        if (devList->deviceCount() < device_count) {
+            throw std::runtime_error("接続デバイスが不足しています: "
+                + std::to_string(devList->deviceCount()) + "/" + std::to_string(device_count));
+        }
+
+        std::vector<DeviceContext> devices;
+        for (int i = 0; i < device_count; ++i) {
+            DeviceContext ctx;
+            ctx.device = devList->getDevice(i);
+            ctx.serial_number = ctx.device->getDeviceInfo()->serialNumber();
+            ctx.pipeline = std::make_shared<ob::Pipeline>(ctx.device);
+
+
+            auto config_stream = std::make_shared<ob::Config>();
+
+            config_stream->enableVideoStream(OB_STREAM_COLOR, width, height, fps, OB_FORMAT_MJPG);
+
+            config_stream->enableVideoStream(OB_STREAM_DEPTH, 512, 512, fps, OB_FORMAT_Y16);
+
+            config_stream->enableVideoStream(OB_STREAM_IR, 512, 512, fps, OB_FORMAT_Y16);
+
+            ctx.pipeline->start(config_stream);
+            devices.push_back(ctx);
+
+            std::cout << "デバイス" << i << " シリアル番号: " << ctx.serial_number << std::endl;
+
+            // camera param
+            try {
+                OBCameraParam cameraParam = ctx.pipeline->getCameraParam();
+                std::string s = ctx.serial_number + "_param.csv";
+                cam_param.open(s);
+                cam_param << "rotation matrix" << std::endl;
+                cam_param << "rot[0]," << cameraParam.transform.rot[0] << std::endl;
+                cam_param << "rot[1]," << cameraParam.transform.rot[1] << std::endl;
+                cam_param << "rot[2]," << cameraParam.transform.rot[2] << std::endl;
+                cam_param << "rot[3]," << cameraParam.transform.rot[3] << std::endl;
+                cam_param << "rot[4]," << cameraParam.transform.rot[4] << std::endl;
+                cam_param << "rot[5]," << cameraParam.transform.rot[5] << std::endl;
+                cam_param << "rot[6]," << cameraParam.transform.rot[6] << std::endl;
+                cam_param << "rot[7]," << cameraParam.transform.rot[7] << std::endl;
+                cam_param << "rot[8]," << cameraParam.transform.rot[8] << std::endl;
+                cam_param << "trans[0]," << cameraParam.transform.trans[0] << std::endl;
+                cam_param << "trans[1]," << cameraParam.transform.trans[1] << std::endl;
+                cam_param << "trans[2]," << cameraParam.transform.trans[2] << std::endl;
+                cam_param << std::endl;
+                cam_param << "rgb intricsic" << std::endl;
+                cam_param << "cx," << cameraParam.rgbIntrinsic.cx << std::endl;
+                cam_param << "cy," << cameraParam.rgbIntrinsic.cy << std::endl;
+                cam_param << "fx," << cameraParam.rgbIntrinsic.fx << std::endl;
+                cam_param << "fy," << cameraParam.rgbIntrinsic.fy << std::endl;
+                cam_param << "height," << cameraParam.rgbIntrinsic.height << std::endl;
+                cam_param << "width," << cameraParam.rgbIntrinsic.width << std::endl;
+                cam_param << std::endl;
+                cam_param << "rgb distortion" << std::endl;
+                cam_param << "model," << cameraParam.rgbDistortion.model << std::endl;
+                cam_param << "k1," << cameraParam.rgbDistortion.k1 << std::endl;
+                cam_param << "k2," << cameraParam.rgbDistortion.k2 << std::endl;
+                cam_param << "k3," << cameraParam.rgbDistortion.k3 << std::endl;
+                cam_param << "k4," << cameraParam.rgbDistortion.k4 << std::endl;
+                cam_param << "k5," << cameraParam.rgbDistortion.k5 << std::endl;
+                cam_param << "k6," << cameraParam.rgbDistortion.k6 << std::endl;
+                cam_param << "p1," << cameraParam.rgbDistortion.p1 << std::endl;
+                cam_param << "p2," << cameraParam.rgbDistortion.p2 << std::endl;
+                cam_param << std::endl;
+                cam_param << "depth intricsic" << std::endl;
+                cam_param << "cx," << cameraParam.depthIntrinsic.cx << std::endl;
+                cam_param << "cy," << cameraParam.depthIntrinsic.cy << std::endl;
+                cam_param << "fx," << cameraParam.depthIntrinsic.fx << std::endl;
+                cam_param << "fy," << cameraParam.depthIntrinsic.fy << std::endl;
+                cam_param << "height," << cameraParam.depthIntrinsic.height << std::endl;
+                cam_param << "width," << cameraParam.depthIntrinsic.width << std::endl;
+                cam_param << std::endl;
+                cam_param << "depth distortion" << std::endl;
+                cam_param << "model," << cameraParam.depthDistortion.model << std::endl;
+                cam_param << "k1," << cameraParam.depthDistortion.k1 << std::endl;
+                cam_param << "k2," << cameraParam.depthDistortion.k2 << std::endl;
+                cam_param << "k3," << cameraParam.depthDistortion.k3 << std::endl;
+                cam_param << "k4," << cameraParam.depthDistortion.k4 << std::endl;
+                cam_param << "k5," << cameraParam.depthDistortion.k5 << std::endl;
+                cam_param << "k6," << cameraParam.depthDistortion.k6 << std::endl;
+                cam_param << "p1," << cameraParam.depthDistortion.p1 << std::endl;
+                cam_param << "p2," << cameraParam.depthDistortion.p2 << std::endl;
+                cam_param << std::endl;
+                cam_param << "is mirrored" << std::endl;
+                cam_param << "bool," << cameraParam.isMirrored << std::endl;
+                cam_param << std::endl;
+                cam_param.close();
+
+            }
+            catch (const ob::Error& e) {
+                std::cerr << "Error: " << e.getMessage() << std::endl;
+                //return 1;
+            }
+
+        }
+
+        bool running = true;
+        bool capturing = false;
+        bool session_start = false;
+
+        while (running) {
+
+
+            check_input(running, capturing, session_start);
+
+            if (session_start) {
+                std::time_t t = std::time(nullptr);
+                std::tm tm;
+                localtime_s(&tm, &t);
+                char buf[100];
+                std::strftime(buf, sizeof(buf), "%Y%m%d_%H%M%S", &tm);
+                current_session_dir = BASE_OUTPUT_DIR + "/" + buf;
+                std::filesystem::create_directories(current_session_dir);
+
+                // Record GNSS IMU
+                std::string ofsname = current_session_dir + "/gnss_imu_record.txt";
+                std::ofstream ofs(ofsname);
+
+
+                for (const auto& dev : devices) {
+                    std::string dev_dir = current_session_dir + "/" + dev.serial_number;
+                    std::filesystem::create_directories(dev_dir);
+                }
+
+                std::cout << "撮影開始: " << current_session_dir << std::endl;
+
+                capturing = true;
+                session_start = false;
+
+                auto start_time = std::chrono::steady_clock::now();
+                auto last_save = start_time;
+
+                while (capturing && running) {
+
+                   
+
+                    check_input(running, capturing, session_start);
+
+                    std::vector<std::shared_ptr<ob::FrameSet>> frameSets;
+                    bool all_frames_valid = true;
+
+                    for (size_t i = 0; i < devices.size(); ++i) {
+                        if (i > 0) {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        }
+
+                        auto frameSet = devices[i].pipeline->waitForFrames(100);
+                        if (!frameSet) {
+                            all_frames_valid = false;
+                            break;
+                        }
+                        frameSets.push_back(frameSet);
+                    }
+                    auto now = std::chrono::steady_clock::now();
+
+                    if (all_frames_valid) {
+                        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_save).count();
+                        last_save = now;
+              
                     }
 
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -269,6 +634,96 @@ int main(int argc, char** argv) {
         std::cerr << "Error: " << e.what() << std::endl;
         return 1;
     }
+
+    return true;
+
+}
+
+int capture() {
+
+    // Read txt
+    std::ifstream infile("config.txt");
+    if (!infile.is_open()) {
+        std::cerr << "config.txtファイルが開けません\n";
+        return -1;
+    }
+
+    std::string line;
+    bool gnssConnect = false;
+    int gnssCom = -1;
+    bool imuConnect = false;
+    int imuCom = -1;
+    int device_count = 3;
+    bool useCAN = false;
+
+    while (std::getline(infile, line)) {
+        // 空行や異常行をスキップ
+        if (line.empty()) continue;
+
+        std::istringstream ss(line);
+        std::string key, subkey, colon, value;
+        ss >> key >> subkey >> colon >> value;
+        if (colon != ":") continue; // コロンがない行はスキップ
+
+        if (key == "GNSS" || key == "IMU") {
+            // GNSS Connect / GNSS COM / IMU Connect / IMU COM
+            if (key == "GNSS" && subkey == "Connect") gnssConnect = (value == "true");
+            else if (key == "GNSS" && subkey == "COM") gnssCom = std::stoi(value);
+            else if (key == "IMU" && subkey == "Connect") imuConnect = (value == "true");
+            else if (key == "IMU" && subkey == "COM") imuCom = std::stoi(value);
+        }
+        if (key == "Device") device_count = std::stoi(value);
+        if (key == "CAN") useCAN = (value == "true");
+    }
+
+    if (useCAN == true) {
+        CanTriggerCapture(device_count);
+    }
+    else {
+        traditionalCapture(gnssCom, imuCom, gnssConnect, imuConnect, device_count);
+    }
+   
+}
+
+
+
+//int readY16() {
+//
+//    std::string filename = "F:/Dropbox/Public/Program/Femto/x64/Debug/20251103_142942/CL8R353002C/20251103_14294361_depth.y16"; // ファイルパス
+//    const int width = 512;
+//    const int height = 512;
+//
+//    // ファイル読み込み
+//    std::ifstream file(filename, std::ios::binary);
+//    if (!file.is_open()) {
+//        std::cerr << "ファイル読み込み失敗: " << filename << std::endl;
+//        return -1;
+//    }
+//
+//    std::vector<uint16_t> buffer(width * height);
+//    file.read(reinterpret_cast<char*>(buffer.data()), buffer.size() * sizeof(uint16_t));
+//    file.close();
+//
+//    // OpenCVのMatに格納
+//    cv::Mat img(height, width, CV_16UC1, buffer.data());
+//
+//    // 16bitを8bitにスケール（表示用）
+//    cv::Mat img8;
+//    img.convertTo(img8, CV_8UC1, 255.0 / 65535.0);
+//
+//    // グレースケール表示
+//    cv::imshow("Y16 grayscale", img8);
+//    cv::waitKey(0);
+//    cv::destroyAllWindows();
+//
+//    return 0;
+//}
+
+int main() {
+
+    capture();
+
+    //readY16();
 
     return 0;
 }

@@ -106,14 +106,14 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>C:\Program Files\OrbbecSDK 2.4.11\include;C:\Program Files\OrbbecSDK 2.4.11\include\libobsensor\h;inc;C:\Users\stkhr\source\repos\satakeharuka\fento_2\cJSON.h;C:\Program Files\OrbbecSDK 2.4.11\include\libobsensor</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Program Files\OrbbecSDK 2.4.11\include;C:\Program Files\OrbbecSDK 2.4.11\include\libobsensor\h;inc;C:\Users\stkhr\source\repos\satakeharuka\fento_2\cJSON.h;C:\Program Files\OrbbecSDK 2.4.11\include\libobsensor;C:\vcpkg\vcpkg\packages\opencv4_x64-windows\include\opencv4</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>lib;C:\Program Files\OrbbecSDK 2.4.11\lib</AdditionalLibraryDirectories>
-      <AdditionalDependencies>OrbbecSDK.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>OrbbecSDK.lib;SerialReadDll.lib;canusbdrv64.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
