@@ -13,6 +13,12 @@
 #include <iomanip>
 #include <opencv2/opencv.hpp>
 
+// for waiting CAN recv
+#include <mutex>
+#include <condition_variable>
+#include <atomic>
+
+
 #include <windows.h> // getExeDir
 
 #include "ObSensor.hpp"
@@ -32,6 +38,15 @@
 //    //int duration_sec = 1800; // 30 min.
 //    int device_count = 1;   //デバイス数
 //};
+
+// Global var
+std::mutex _mtx;
+std::condition_variable _cv;
+std::atomic<uint64_t> _trigger_count = 0;   // CAN受信トリガー
+int _camera_done_count = 0;     // ★ カメラが何台処理を終えたか
+std::atomic<bool> _running(true);
+static std::string _gnsstime; // [0.01s]
+static bool _finish = false;
 
 struct DeviceContext {
     std::shared_ptr<ob::Device> device;
@@ -101,6 +116,50 @@ void save_images(const std::vector<std::shared_ptr<ob::FrameSet>>& frameSets,
 
 }
 
+
+void save_image(const std::shared_ptr<ob::FrameSet>& frameSet,
+    const std::string& output_dir,
+    const DeviceContext& device
+    )
+{
+    auto now_sys = std::chrono::system_clock::now();
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now_sys.time_since_epoch()).count();
+    std::time_t now_time_t = std::chrono::system_clock::to_time_t(now_sys);
+    std::tm tm;
+    localtime_s(&tm, &now_time_t);
+
+    char timestamp[64];
+    std::strftime(timestamp, sizeof(timestamp), "%Y%m%d_%H%M%S", &tm);
+    int ms_part = ms % 1000;
+    std::string time_str = std::string(timestamp) + std::to_string(ms_part);
+
+    auto colorFrame = frameSet->colorFrame();
+    auto depthFrame = frameSet->depthFrame();
+    auto irFrame = frameSet->irFrame();
+    std::string device_name = device.serial_number;
+    std::string device_dir = output_dir + "/" + device_name;
+
+    if (colorFrame) {
+        std::string color_path = device_dir + "/" + time_str + "_" + _gnsstime + "_color.jpg";
+        std::ofstream(color_path, std::ios::binary)
+            .write(reinterpret_cast<const char*>(colorFrame->data()), colorFrame->dataSize());
+    }
+
+    if (depthFrame) {
+        std::string depth_path = device_dir + "/" + time_str + "_" + _gnsstime + "_depth.y16";
+        std::ofstream(depth_path, std::ios::binary)
+            .write(reinterpret_cast<const char*>(depthFrame->data()), depthFrame->dataSize());
+    }
+
+    if (irFrame) {
+        std::string ir_path = device_dir + "/" + time_str + "_" + _gnsstime + "_ir.y16";
+        std::ofstream(ir_path, std::ios::binary)
+            .write(reinterpret_cast<const char*>(irFrame->data()), irFrame->dataSize());
+    }
+    
+
+}
+
 void check_input(bool& running, bool& capturing, bool& session_start) {
     if (_kbhit()) {
         int ch = _getch();
@@ -167,7 +226,6 @@ bool traditionalCapture(int gnssCom, int imuCom, bool gnssConnect, bool imuConne
     //const std::string BASE_OUTPUT_DIR = "D:/Dropbox/Public/Program/Femto/x64/Debug/Femto_Captures";
     const std::string BASE_OUTPUT_DIR = getExeDir();
     std::string current_session_dir;
-
 
 
     int interval_ms = 50;
@@ -411,13 +469,20 @@ bool traditionalCapture(int gnssCom, int imuCom, bool gnssConnect, bool imuConne
     return true;
 }
 
-bool CanTriggerCapture(int device_count) {
+bool canRecvLoop() {
 
-    std::string canusbID = "";
-    LPCSTR szID = canusbID.c_str(); // Serial number for adapter or NULL to open the first found.
-    if (canusbID == "NULL") {
-        szID = NULL;
+    std::string canusbID;
+    const int size = 256;
+    char szID[size];    
+    if (canusb_getFirstAdapter(szID, size) < 0) {
+        std::cout << "CANNOT get first CAN-USB adapter" << std::endl;
+        return false;
     }
+    else {
+        canusbID = szID;
+    }
+    //LPCSTR szID = canusbID.c_str(); // Serial number for adapter or NULL to open the first found.
+    
 
     // Directly use lawicel API
     LPCSTR szBitrate = "500"; // "500" for 500kbps
@@ -426,33 +491,235 @@ bool CanTriggerCapture(int device_count) {
     _u32 flags = CANUSB_FLAG_BLOCK;
     CANHANDLE hCAN = canusb_Open(szID, szBitrate, acceptance_code, acceptance_mask, flags);
     if (hCAN < 1) {
+        std::cout << "Cannot open CAN-USB" << std::endl;
         return false;
     }
+    else {
+        std::cout << "Successfully open CAN-USB: " << canusbID << std::endl;
+    }
+
     // Added timeout
     _u32 receiveTimeout = 1000;
     _u32 transmitTimeout = 1000;
     canusb_SetTimeouts(hCAN, receiveTimeout, transmitTimeout);
 
 
+    while (_running.load()) {
+
+
+        CANMsg msg = { 0 };
+
+        int ok = canusb_Read(hCAN, &msg);
+
+        if (ok > 0) {
+
+            unsigned int uiTime = 0;
+            float fTime = 0;
+            bool finish = false;
+
+
+            // debug
+           /* std::cout << "CAN Data: ";
+            for (int i = 0; i < 8; i++) {
+                std::cout
+                    << "data[" << i << "]="
+                    << std::hex
+                    << std::setw(2)
+                    << std::setfill('0')
+                    << static_cast<int>(msg.data[i])
+                    << " ";
+            }
+            std::cout << std::dec << std::endl;*/
+            
+            std::ostringstream oss;
+
+            switch (msg.id) {
+            case 0x000000C1: // [0]-[3] gnss time (*0.01[s]), [5] finish or not
+
+                uiTime =
+                    (static_cast<unsigned int>(msg.data[0])) |
+                    (static_cast<unsigned int>(msg.data[1]) << 8) |
+                    (static_cast<unsigned int>(msg.data[2]) << 16) |
+                    (static_cast<unsigned int>(msg.data[3]) << 24);
+
+                //std::cout << "uiTime: " << uiTime << std::endl;
+
+                fTime = static_cast<float>(uiTime) / 100;
+                //std::cout << "fTime: " << fTime << std::endl;
+
+                oss << std::fixed << std::setprecision(2) << fTime;
+                _gnsstime = oss.str();
+
+                if (msg.data[5] == 0x00) {
+                    finish = true;
+                }
+
+                _finish = finish;
+
+                break;
+
+            default:
+                break;
+
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(_mtx);
+                _trigger_count++;          // ★ これがトリガー発火
+                _camera_done_count = 0;       // ★ カメラ完了カウンタをリセット
+            }
+            _cv.notify_all();  // ★ カメラスレッドを同時に起動
+
+        }
+
+        if (_finish == true) {
+            std::cout << "Break CAN loop" << std::endl;
+            break;
+        }
+
+    }
+
+    return true;
+
+}
+
+bool captureLoop(DeviceContext device, int device_count) {
+
+    const std::string BASE_OUTPUT_DIR = getExeDir();
+    std::time_t t = std::time(nullptr);
+    std::tm tm;
+    localtime_s(&tm, &t);
+    char buf[100];
+    std::strftime(buf, sizeof(buf), "%Y%m%d_%H%M%S", &tm);
+    std::string current_session_dir = BASE_OUTPUT_DIR + "/" + buf;
+    std::filesystem::create_directories(current_session_dir);
+
+
+    std::string dev_dir = current_session_dir + "/" + device.serial_number;
+    std::filesystem::create_directories(dev_dir);
+    
+    std::cout << "撮影待ち受け開始: " << current_session_dir << std::endl;
+
+    
+    //auto last_save = start_time;
+
+    uint64_t my_trigger = 0;
+
+    while (_running.load()) {
+
+        auto start_time = std::chrono::steady_clock::now();
+
+        // ---- CANトリガー待ち ----
+        {
+            std::cout << "[" << device.serial_number << "] " << "Waiting for CAN frame..." << std::endl;
+            std::unique_lock<std::mutex> lock(_mtx);
+            _cv.wait(lock, [&] {return _trigger_count > my_trigger; });
+
+            my_trigger = _trigger_count;
+            lock.unlock();
+        }
+
+        auto middle_time = std::chrono::steady_clock::now();
+
+        std::shared_ptr<ob::FrameSet> latestFrame;
+
+        //auto frame = device.pipeline->waitForFrames(50);
+        //latestFrame = frame;
+
+        while (true) {
+
+            auto frame = device.pipeline->waitForFrames(1);
+
+            if (!frame)
+                break;
+
+            latestFrame = frame;
+        }
+        
+        if (!latestFrame) {
+            std::cout << "[" << device.serial_number << "] " << "cannot get frame" << std::endl;
+            //break;
+        }
+        else {
+
+            save_image(latestFrame, current_session_dir, device);
+
+            std::cout << "[" << device.serial_number << "] " << "Save frame!" << std::endl;
+
+            std::cout << "Exposure: "
+                << device.device->getIntProperty(
+                    OB_PROP_COLOR_EXPOSURE_INT)
+                << std::endl;
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        
+        // ---- カメラ完了カウンタをインクリメント ----
+        //bool last_camera = false;
+        {
+            std::lock_guard<std::mutex> lock(_mtx);
+            _camera_done_count++;
+
+            //if (_camera_done_count == device_count) {
+            //    // ★ 最後のカメラが終わった
+            //    _can_trigger = false;
+            //    last_camera = true;
+            //}
+        }
+
+       
+
+        auto end_time = std::chrono::steady_clock::now();
+
+        auto elapsed_total = end_time - start_time;
+        auto elapsed_before_can_recv = middle_time - start_time;
+        auto elapsed_after_can_recv = end_time - middle_time;
+
+        std::cout << "Elapsed time: can wait + image save = total: " 
+            << std::chrono::duration<double>(elapsed_before_can_recv).count() 
+            << " + " 
+            << std::chrono::duration<double>(elapsed_after_can_recv).count()
+            << " + "
+            << std::chrono::duration<double>(elapsed_total).count()
+            << " s" << std::endl;
+
+        if (_finish == true) {
+            std::cout << "Break loop: " << device.serial_number << std::endl;
+            break;
+        }
+
+    }
+    
+
+    device.pipeline->stop();
+
+    return true;
+
+}
+
+bool CanTriggerCapture(int device_count) {
+
     const std::string BASE_OUTPUT_DIR = getExeDir();
     std::string current_session_dir;
 
     uint32_t width = 3840, height = 2160, fps = 30;
+    uint32_t width_ir = 512, height_ir = 512;
 
+    std::cout << "CAN trigger capture mode! "<< std::endl;
     std::cout << "デバイス数: " << device_count << std::endl;
     std::cout << "撮影モード: " << width << " x " << height << " " << fps << " fps" << std::endl;
     std::cout << "保存先: " << BASE_OUTPUT_DIR << std::endl;
     
     std::filesystem::create_directories(BASE_OUTPUT_DIR);
 
-    ob::Context ctx;
-    ctx.setLoggerSeverity(OB_LOG_SEVERITY_WARN);
-
-
+    ob::Context sdkCtx;
+    //sdkCtx.setLoggerSeverity(OB_LOG_SEVERITY_WARN);
+    sdkCtx.setLoggerSeverity(OB_LOG_SEVERITY_ERROR);
+    
     std::ofstream cam_param;
 
     try {
-        auto devList = ctx.queryDeviceList();
+        auto devList = sdkCtx.queryDeviceList();
         if (devList->deviceCount() < device_count) {
             throw std::runtime_error("接続デバイスが不足しています: "
                 + std::to_string(devList->deviceCount()) + "/" + std::to_string(device_count));
@@ -460,29 +727,37 @@ bool CanTriggerCapture(int device_count) {
 
         std::vector<DeviceContext> devices;
         for (int i = 0; i < device_count; ++i) {
-            DeviceContext ctx;
-            ctx.device = devList->getDevice(i);
-            ctx.serial_number = ctx.device->getDeviceInfo()->serialNumber();
-            ctx.pipeline = std::make_shared<ob::Pipeline>(ctx.device);
-
+            DeviceContext devCtx;
+            devCtx.device = devList->getDevice(i);
+            devCtx.serial_number = devCtx.device->getDeviceInfo()->serialNumber();
+            devCtx.pipeline = std::make_shared<ob::Pipeline>(devCtx.device);
 
             auto config_stream = std::make_shared<ob::Config>();
 
             config_stream->enableVideoStream(OB_STREAM_COLOR, width, height, fps, OB_FORMAT_MJPG);
 
-            config_stream->enableVideoStream(OB_STREAM_DEPTH, 512, 512, fps, OB_FORMAT_Y16);
+            config_stream->enableVideoStream(OB_STREAM_DEPTH, width_ir, height_ir, fps, OB_FORMAT_Y16);
 
-            config_stream->enableVideoStream(OB_STREAM_IR, 512, 512, fps, OB_FORMAT_Y16);
+            config_stream->enableVideoStream(OB_STREAM_IR, width_ir, height_ir, fps, OB_FORMAT_Y16);
 
-            ctx.pipeline->start(config_stream);
-            devices.push_back(ctx);
+            devCtx.pipeline->start(config_stream);
+            /*devCtx.pipeline->start(
+                config_stream,
+                [&devCtx](std::shared_ptr<ob::FrameSet> frameSet) {
 
-            std::cout << "デバイス" << i << " シリアル番号: " << ctx.serial_number << std::endl;
+                    std::lock_guard<std::mutex> lock(devCtx.frameMtx);
+
+                    devCtx.latestFrame = frameSet;
+                }
+            );*/
+            devices.push_back(devCtx);
+
+            std::cout << "デバイス" << i << " シリアル番号: " << devCtx.serial_number << std::endl;
 
             // camera param
             try {
-                OBCameraParam cameraParam = ctx.pipeline->getCameraParam();
-                std::string s = ctx.serial_number + "_param.csv";
+                OBCameraParam cameraParam = devCtx.pipeline->getCameraParam();
+                std::string s = devCtx.serial_number + "_param.csv";
                 cam_param.open(s);
                 cam_param << "rotation matrix" << std::endl;
                 cam_param << "rot[0]," << cameraParam.transform.rot[0] << std::endl;
@@ -549,82 +824,30 @@ bool CanTriggerCapture(int device_count) {
 
         }
 
-        bool running = true;
-        bool capturing = false;
-        bool session_start = false;
 
-        while (running) {
+        std::vector<std::thread> threads;
+        threads.reserve(device_count + 1);
 
+        // デバイスごとの captureLoop スレッド
+        for (int i = 0; i < device_count; ++i) {
+            DeviceContext device = devices[i];
+            threads.emplace_back([device, device_count]() {
+                captureLoop(device, device_count);
+            });
+        }
+        
+        // ★ canRecvLoop のスレッドを追加
+        threads.emplace_back([]() {
+            canRecvLoop();
+        });
 
-            check_input(running, capturing, session_start);
-
-            if (session_start) {
-                std::time_t t = std::time(nullptr);
-                std::tm tm;
-                localtime_s(&tm, &t);
-                char buf[100];
-                std::strftime(buf, sizeof(buf), "%Y%m%d_%H%M%S", &tm);
-                current_session_dir = BASE_OUTPUT_DIR + "/" + buf;
-                std::filesystem::create_directories(current_session_dir);
-
-                // Record GNSS IMU
-                std::string ofsname = current_session_dir + "/gnss_imu_record.txt";
-                std::ofstream ofs(ofsname);
-
-
-                for (const auto& dev : devices) {
-                    std::string dev_dir = current_session_dir + "/" + dev.serial_number;
-                    std::filesystem::create_directories(dev_dir);
-                }
-
-                std::cout << "撮影開始: " << current_session_dir << std::endl;
-
-                capturing = true;
-                session_start = false;
-
-                auto start_time = std::chrono::steady_clock::now();
-                auto last_save = start_time;
-
-                while (capturing && running) {
-
-                   
-
-                    check_input(running, capturing, session_start);
-
-                    std::vector<std::shared_ptr<ob::FrameSet>> frameSets;
-                    bool all_frames_valid = true;
-
-                    for (size_t i = 0; i < devices.size(); ++i) {
-                        if (i > 0) {
-                            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                        }
-
-                        auto frameSet = devices[i].pipeline->waitForFrames(100);
-                        if (!frameSet) {
-                            all_frames_valid = false;
-                            break;
-                        }
-                        frameSets.push_back(frameSet);
-                    }
-                    auto now = std::chrono::steady_clock::now();
-
-                    if (all_frames_valid) {
-                        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_save).count();
-                        last_save = now;
-              
-                    }
-
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                }
-
-                std::cout << "セッション終了\n";
+        // 全スレッドの終了を待つ
+        for (auto& t : threads) {
+            if (t.joinable()) {
+                t.join();
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-
-        for (auto& dev : devices) {
-            dev.pipeline->stop();
-        }
+        
     }
     catch (const ob::Error& e) {
         std::cerr << "Error: " << e.getMessage() << std::endl;
