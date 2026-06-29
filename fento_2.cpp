@@ -451,10 +451,20 @@ void save_image(const std::shared_ptr<ob::FrameSet>& frameSet,
     std::tm tm;
     localtime_s(&tm, &now_time_t);
 
-    char timestamp[64];
+    /*char timestamp[64];
     std::strftime(timestamp, sizeof(timestamp), "%Y%m%d_%H%M%S", &tm);
     int ms_part = ms % 1000;
-    std::string time_str = std::string(timestamp) + std::to_string(ms_part);
+    std::string time_str = std::string(timestamp) + std::to_string(ms_part);*/
+
+    char timestamp[32];
+    std::strftime(timestamp, sizeof(timestamp), "%H%M%S", &tm);
+
+    int ms_part = static_cast<int>(ms % 1000);
+
+    char time_str[16];
+    std::snprintf(time_str, sizeof(time_str), "%s%03d", timestamp, ms_part);
+
+    std::string filename_time(time_str);
 
     auto colorFrame = frameSet->colorFrame();
     auto depthFrame = frameSet->depthFrame();
@@ -666,12 +676,12 @@ bool captureLoop(std::shared_ptr<DeviceContext> device, int device_count) {
 
             std::cout << "[" << device->serial_number << "] " << "Save frame!" << std::endl;
 
-            std::cout << "Exposure: "
+            /*std::cout << "Exposure: "
                 << device->device->getIntProperty(
                     OB_PROP_COLOR_EXPOSURE_INT)
-                << std::endl;
+                << std::endl;*/
 
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            //std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         
         // ---- カメラ完了カウンタをインクリメント ----
@@ -695,13 +705,13 @@ bool captureLoop(std::shared_ptr<DeviceContext> device, int device_count) {
         auto elapsed_before_can_recv = middle_time - start_time;
         auto elapsed_after_can_recv = end_time - middle_time;
 
-        std::cout << "Elapsed time: can wait + image save = total: " 
+       /* std::cout << "Elapsed time: can wait + image save = total: " 
             << std::chrono::duration<double>(elapsed_before_can_recv).count() 
             << " + " 
             << std::chrono::duration<double>(elapsed_after_can_recv).count()
             << " + "
             << std::chrono::duration<double>(elapsed_total).count()
-            << " s" << std::endl;
+            << " s" << std::endl;*/
 
         if (_finish == true) {
             std::cout << "Break loop: " << device->serial_number << std::endl;
