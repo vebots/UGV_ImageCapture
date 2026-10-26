@@ -2,5 +2,5 @@ GNSS Connect : false
 GNSS COM : 4
 IMU Connect : false
 IMU COM : 6
-Device count : 1
+Device count : 2
 CAN mode : true
