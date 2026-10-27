@@ -484,7 +484,7 @@ void save_image(const std::shared_ptr<ob::FrameSet>& frameSet,
         std::string missed_file = device_dir + "/missed_frame.csv";
         std::ofstream ofs(missed_file, std::ios::app);
         ofs << time_str << "," << gnsstime << "," << color_path << std::endl;
-        //std::cout << "MISSED FRAME: " << device_dir + "/" + time_str + "_" + gnsstime + "_color.jpg" << std::endl;
+        std::cout << "MISSED FRAME: " << color_path << std::endl;
     }
 
     std::string depth_path = device_dir + "/" + time_str + "_" + gnsstime + "_depth.y16";
@@ -496,7 +496,7 @@ void save_image(const std::shared_ptr<ob::FrameSet>& frameSet,
         std::string missed_file = device_dir + "/missed_frame.csv";
         std::ofstream ofs(missed_file, std::ios::app);
         ofs << time_str << "," << gnsstime << "," << depth_path << std::endl;
-
+        std::cout << "MISSED FRAME: " << depth_path << std::endl;
         //std::cout << device_dir << " was missed" << std::endl;
     }
 
