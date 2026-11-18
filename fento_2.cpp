@@ -37,6 +37,9 @@ int _camera_done_count = 0;     // ★ カメラが何台処理を終えたか
 std::atomic<bool> _running(true);
 static std::string _gnsstime; // [0.01s]
 static bool _finish = false;
+static double _recv_tod_s = 0.0;  // 0xC1受信時のPC時刻 (ローカル秒 of day), _mtx保護
+static int _last_drained = 0;     // 受信時にFIFOから読み切った件数(滞留量), _mtx保護
+static _u32 _can_ts_ms = 0;       // アダプタ付与タイムスタンプ[ms] (約60秒で周回), _mtx保護
 
 
 struct DeviceContext_trad {
@@ -61,10 +64,24 @@ struct SaveTask {
     std::string current_session_dir;
     std::shared_ptr<DeviceContext> device;
     std::string gnsstime;
+    double recv_tod_s = 0.0;     // 0xC1受信時のPC時刻 (秒 of day)
+    _u32 can_ts_ms = 0;          // アダプタ付与タイムスタンプ[ms]
+    uint64_t trigger_count = 0;  // このタスクのトリガー番号
+    int drained = 0;             // 受信時のFIFO滞留件数
+    size_t queue_size = 0;       // 投入時の保存キュー長
 };
 std::queue<SaveTask> g_save_queue;
 std::mutex g_save_mtx;
 std::condition_variable g_save_cv;
+
+// epoch[ms] → ローカル時刻の秒 of day (比較用)
+static double epochMsToTodSeconds(uint64_t epoch_ms) {
+    if (epoch_ms == 0) return 0.0;
+    std::time_t tt = static_cast<std::time_t>(epoch_ms / 1000);
+    std::tm tm;
+    localtime_s(&tm, &tt);
+    return tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec + (epoch_ms % 1000) / 1000.0;
+}
 
 
 void save_images(const std::vector<std::shared_ptr<ob::FrameSet>>& frameSets,
@@ -442,12 +459,13 @@ bool traditionalCapture(int gnssCom, int imuCom, bool gnssConnect, bool imuConne
 }
 
 
-void save_image(const std::shared_ptr<ob::FrameSet>& frameSet,
-    const std::string& output_dir,
-    const std::shared_ptr<DeviceContext>& device,
-    const std::string& gnsstime
-)
+void save_image(const SaveTask& task)
 {
+    const std::shared_ptr<ob::FrameSet>& frameSet = task.frame;
+    const std::string& output_dir = task.current_session_dir;
+    const std::shared_ptr<DeviceContext>& device = task.device;
+    const std::string& gnsstime = task.gnsstime;
+
     auto now_sys = std::chrono::system_clock::now();
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now_sys.time_since_epoch()).count();
     std::time_t now_time_t = std::chrono::system_clock::to_time_t(now_sys);
@@ -506,6 +524,27 @@ void save_image(const std::shared_ptr<ob::FrameSet>& frameSet,
     //        .write(reinterpret_cast<const char*>(irFrame->data()), irFrame->dataSize());
     //}
 
+    // ---- タイミングログ (保存スレッド上で実行: ホットパスに影響なし) ----
+    // systemTimeStamp(): SDKがフレーム受信時に付与するホスト時刻[ms epoch]
+    uint64_t color_sys_ms = colorFrame ? colorFrame->systemTimeStamp() : 0;
+    uint64_t depth_sys_ms = depthFrame ? depthFrame->systemTimeStamp() : 0;
+
+    std::string log_path = device_dir + "/trigger_log.csv";
+    bool write_header = !std::filesystem::exists(log_path);
+    std::ofstream log(log_path, std::ios::app);
+    if (write_header) {
+        log << "save_pc,gnsstime,recv_tod_s,color_tod_s,depth_tod_s,color_sys_ms,can_ts_ms,trigger,drained,save_queue" << std::endl;
+    }
+    log << filename_time << ","
+        << gnsstime << ","
+        << std::fixed << std::setprecision(3) << task.recv_tod_s << ","
+        << std::fixed << std::setprecision(3) << epochMsToTodSeconds(color_sys_ms) << ","
+        << std::fixed << std::setprecision(3) << epochMsToTodSeconds(depth_sys_ms) << ","
+        << color_sys_ms << ","
+        << task.can_ts_ms << ","
+        << task.trigger_count << ","
+        << task.drained << ","
+        << task.queue_size << std::endl;
 
 }
 
@@ -528,7 +567,8 @@ bool canRecvLoop() {
     LPCSTR szBitrate = "500"; // "500" for 500kbps
     _u32 acceptance_code = CANUSB_ACCEPTANCE_CODE_ALL;
     _u32 acceptance_mask = CANUSB_ACCEPTANCE_MASK_ALL;
-    _u32 flags = CANUSB_FLAG_BLOCK;
+    // 非ブロッキング読み + アダプタタイムスタンプ付与 (FIFOを読み切るため BLOCK は使わない)
+    _u32 flags = CANUSB_FLAG_TIMESTAMP;
     CANHANDLE hCAN = canusb_Open(szID, szBitrate, acceptance_code, acceptance_mask, flags);
     if (hCAN < 1) {
         std::cout << "Cannot open CAN-USB" << std::endl;
@@ -545,88 +585,76 @@ bool canRecvLoop() {
 
     
 
+    auto last_status_check = std::chrono::steady_clock::now();
+
     while (_running.load()) {
 
-        
-        auto last_can_time = std::chrono::steady_clock::now();
-
         CANMsg msg = { 0 };
+        CANMsg latest = { 0 };
+        bool gotTime = false;
+        int drained = 0;
 
-        int ok = canusb_Read(hCAN, &msg);
-
-        if (ok > 0) {
-
-            unsigned int uiTime = 0;
-            float fTime = 0;
-            bool finish = false;
-
-
-            // debug
-           /* std::cout << "CAN Data: ";
-            for (int i = 0; i < 8; i++) {
-                std::cout
-                    << "data[" << i << "]="
-                    << std::hex
-                    << std::setw(2)
-                    << std::setfill('0')
-                    << static_cast<int>(msg.data[i])
-                    << " ";
+        // ---- FIFOを空になるまで読み切り、最新の 0xC1 だけを採用 ----
+        // drained がそのまま「受信バッファの滞留量」の実測値になる
+        while (canusb_Read(hCAN, &msg) > 0) {
+            drained++;
+            if (msg.id == 0x000000C1) { // [0]-[3] gnss time (*0.01[s]), [5] finish or not
+                latest = msg;
+                gotTime = true;
             }
-            std::cout << std::dec << std::endl;*/
-            
+            if (drained >= 100000) break; // 安全弁
+        }
+
+        if (gotTime) {
+
+            unsigned int uiTime =
+                (static_cast<unsigned int>(latest.data[0])) |
+                (static_cast<unsigned int>(latest.data[1]) << 8) |
+                (static_cast<unsigned int>(latest.data[2]) << 16) |
+                (static_cast<unsigned int>(latest.data[3]) << 24);
+
+            double fTime = static_cast<double>(uiTime) / 100.0;
+
             std::ostringstream oss;
+            oss << std::fixed << std::setprecision(2) << fTime;
 
-            switch (msg.id) {
-            case 0x000000C1: // [0]-[3] gnss time (*0.01[s]), [5] finish or not
-
-                uiTime =
-                    (static_cast<unsigned int>(msg.data[0])) |
-                    (static_cast<unsigned int>(msg.data[1]) << 8) |
-                    (static_cast<unsigned int>(msg.data[2]) << 16) |
-                    (static_cast<unsigned int>(msg.data[3]) << 24);
-
-                //std::cout << "uiTime: " << uiTime << std::endl;
-
-                fTime = static_cast<float>(uiTime) / 100;
-                //std::cout << "fTime: " << fTime << std::endl;
-
-                oss << std::fixed << std::setprecision(2) << fTime;
-                _gnsstime = oss.str();
-
-                if (msg.data[5] == 0x00) {
-                    finish = true;
-                }
-
-                _finish = finish;
-
-                break;
-
-            default:
-                break;
-
-            }
+            auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
 
             {
                 std::lock_guard<std::mutex> lock(_mtx);
-                _trigger_count++;          // ★ これがトリガー発火
-                _camera_done_count = 0;       // ★ カメラ完了カウンタをリセット
+                _gnsstime = oss.str();
+                _recv_tod_s = epochMsToTodSeconds(static_cast<uint64_t>(now_ms));
+                _last_drained = drained;
+                _can_ts_ms = latest.timestamp;
+                _trigger_count++;          // ★ トリガー発火 (0xC1受信時のみ)
+                _camera_done_count = 0;    // ★ カメラ完了カウンタをリセット
             }
             _cv.notify_all();  // ★ カメラスレッドを同時に起動
 
-            auto now = std::chrono::steady_clock::now();
+            if (drained > 1) {
+                std::cout << "[CAN] drained " << drained
+                    << " msgs (backlog!), gnsstime=" << oss.str() << std::endl;
+            }
 
-            auto dt_ms =
-                std::chrono::duration_cast<std::chrono::milliseconds>(
-                    now - last_can_time).count();
+            _finish = (latest.data[5] == 0x00);
+        }
+        else if (drained == 0) {
+            // 新着なし: 1msだけ待って再ポーリング (10Hz周期に対し十分短い)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
 
-          /*  std::cout
-                << "CAN recv: trigger="
-                << (_trigger_count + 1)
-                << " interval="
-                << dt_ms
-                << " ms"
-                << std::endl;*/
-
+        // ---- 1秒周期でアダプタ状態を確認 (FIFOフル/オーバーラン検出) ----
+        auto now = std::chrono::steady_clock::now();
+        if (now - last_status_check >= std::chrono::seconds(1)) {
+            last_status_check = now;
+            int st = canusb_Status(hCAN);
+            if (st > 0 && (st & (CANSTATUS_RECEIVE_FIFO_FULL | CANSTATUS_DATA_OVERRUN))) {
+                std::cout << "[CAN] WARNING status=0x" << std::hex << st << std::dec
+                    << ((st & CANSTATUS_RECEIVE_FIFO_FULL) ? " RX_FIFO_FULL" : "")
+                    << ((st & CANSTATUS_DATA_OVERRUN) ? " DATA_OVERRUN" : "")
+                    << std::endl;
+            }
         }
 
         if (_finish == true) {
@@ -670,6 +698,10 @@ bool captureLoop(std::shared_ptr<DeviceContext> device, int device_count) {
         auto start_time = std::chrono::steady_clock::now();
         
         // ---- CANトリガー待ち ----
+        std::string gnss_copy;
+        double recv_tod_copy = 0.0;
+        int drained_copy = 0;
+        _u32 can_ts_copy = 0;
         {
            // std::cout << "[" << device->serial_number << "] " << "Waiting for CAN frame..." << std::endl;
             std::unique_lock<std::mutex> lock(_mtx);
@@ -681,6 +713,13 @@ bool captureLoop(std::shared_ptr<DeviceContext> device, int device_count) {
             diff = (new_trigger - old_trigger);
 
             my_trigger = _trigger_count;
+
+            // トリガーと同一ロック内で受信情報を取得 (レース解消)
+            gnss_copy = _gnsstime;
+            recv_tod_copy = _recv_tod_s;
+            drained_copy = _last_drained;
+            can_ts_copy = _can_ts_ms;
+
             lock.unlock();
         }
 
@@ -722,9 +761,14 @@ bool captureLoop(std::shared_ptr<DeviceContext> device, int device_count) {
             task.frame = latestFrame;
             task.current_session_dir = current_session_dir;
             task.device = device;
-            task.gnsstime = _gnsstime;
+            task.gnsstime = gnss_copy;
+            task.recv_tod_s = recv_tod_copy;
+            task.can_ts_ms = can_ts_copy;
+            task.trigger_count = my_trigger;
+            task.drained = drained_copy;
             {
                 std::lock_guard<std::mutex> lock(g_save_mtx);
+                task.queue_size = g_save_queue.size();
                 g_save_queue.push(task);
             }
             g_save_cv.notify_one();
@@ -824,12 +868,7 @@ void saveThread()
 
         try {
 
-            save_image(
-                task.frame,
-                task.current_session_dir,
-                task.device,
-                task.gnsstime
-            );
+            save_image(task);
 
         }
         catch (const std::exception& e) {
