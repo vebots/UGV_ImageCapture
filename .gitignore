@@ -33,6 +33,16 @@ bld/
 [Ll]og/
 [Ll]ogs/
 
+# Keep the runtime DLL while ignoring other x64 build outputs.
+!/x64/
+/x64/*
+!/x64/Debug/
+/x64/Debug/*
+!/x64/Debug/SerialReadDll.dll
+
+# Camera parameter files are generated when capture starts.
+/*_param.csv
+
 # Visual Studio 2015/2017 cache/options directory
 .vs/
 # Uncomment if you have tasks that create the project's static files in wwwroot

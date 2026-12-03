@@ -14,6 +14,8 @@ This application saves the latest frames from Orbbec cameras with GNSS times rec
 
 Open [`fento_2.sln`](./fento_2.sln) in Visual Studio, configure the include and library paths for your environment, and build the project. The current [`fento_2.vcxproj`](./fento_2.vcxproj) contains absolute paths specific to the development environment. The `Debug | x64` and `Release | x64` configurations also differ: the latter does not include the CAN library link setting, so adjust the configuration you use. At runtime, ensure that the required DLLs, including Orbbec SDK, CAN-USB, and SerialReadDll, can be loaded.
 
+The repository includes `x64\Debug\SerialReadDll.dll`. For other output directories, arrange for the required DLLs to be available separately.
+
 ## Editing config.txt
 
 At startup, the application reads `config.txt` from the **current working directory**, which is not necessarily the executable's directory. Place the configuration file in the working directory used to launch the application.
