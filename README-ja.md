@@ -14,7 +14,9 @@ Orbbecカメラの最新フレームを、CANで受信したGNSS時刻に対応�
 
 [`fento_2.sln`](./fento_2.sln) をVisual Studioで開き、環境に合わせてインクルードパスとライブラリパスを設定してビルドしてください。現在の [`fento_2.vcxproj`](./fento_2.vcxproj) には開発環境固有の絶対パスが含まれています。`Debug | x64` と `Release | x64` の設定も異なり、後者にはCANライブラリのリンク設定がないため、使用する構成に応じて修正が必要です。実行時にはOrbbec SDK、CAN-USB、SerialReadDllなどの必要なDLLを読み込めるようにしてください。
 
-リポジトリには `x64\Debug\SerialReadDll.dll` を含みます。別の出力ディレクトリで実行する場合は、必要なDLLを別途配置してください。
+リポジトリには `x64\Debug` のDebug実行ファイル、設定ファイル、CAN・Orbbec・SerialReadDllのDLLとOrbbecの拡張DLLを含みます。`x64\Debug` をカレントディレクトリとして実行してください。このDebugビルドには別途、Visual Studio 2022のx64 Debugランタイム（`MSVCP140D.dll`、`VCRUNTIME140D.dll`、`VCRUNTIME140_1D.dll`、`ucrtbased.dll`）とFTDI D2XXドライバの `FTD2XX.dll` が必要です。Debugランタイムは再配布対象ではないため含めていません。別の出力ディレクトリで実行する場合も必要なDLLを別途配置してください。
+
+Orbbec SDK 2.4.11のライセンスは [`OrbbecSDK-LICENSE.txt`](./x64/Debug/OrbbecSDK-LICENSE.txt)、ソースコードは [OrbbecSDK_v2](https://github.com/orbbec/OrbbecSDK_v2/tree/v2.4.11) を参照してください。
 
 ## config.txtの編集
 

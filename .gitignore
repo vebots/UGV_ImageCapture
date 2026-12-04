@@ -33,12 +33,22 @@ bld/
 [Ll]og/
 [Ll]ogs/
 
-# Keep the runtime DLL while ignoring other x64 build outputs.
+# Keep the Debug executable and runtime files while ignoring other build outputs.
 !/x64/
 /x64/*
 !/x64/Debug/
 /x64/Debug/*
+!/x64/Debug/fento_2.exe
+!/x64/Debug/config.txt
+!/x64/Debug/canusbdrv64.dll
+!/x64/Debug/OrbbecSDK.dll
+!/x64/Debug/OrbbecSDK-LICENSE.txt
 !/x64/Debug/SerialReadDll.dll
+!/x64/Debug/extensions/
+/x64/Debug/extensions/*
+!/x64/Debug/extensions/*/
+/x64/Debug/extensions/*/*
+!/x64/Debug/extensions/*/*.dll
 
 # Camera parameter files are generated when capture starts.
 /*_param.csv
