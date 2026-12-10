@@ -40,7 +40,6 @@ bld/
 /x64/Debug/*
 !/x64/Debug/fento_2.exe
 !/x64/Debug/config.txt
-!/x64/Debug/canusbdrv64.dll
 !/x64/Debug/OrbbecSDK.dll
 !/x64/Debug/OrbbecSDK-LICENSE.txt
 !/x64/Debug/SerialReadDll.dll
@@ -49,6 +48,10 @@ bld/
 !/x64/Debug/extensions/*/
 /x64/Debug/extensions/*/*
 !/x64/Debug/extensions/*/*.dll
+
+# LAWICEL CANUSB binaries are kept locally but not tracked.
+/x64/Debug/canusbdrv64.dll
+/lib/canusbdrv64.lib
 
 # Camera parameter files are generated when capture starts.
 /*_param.csv
