@@ -8,13 +8,22 @@ Orbbecカメラの最新フレームを、CANで受信したGNSS時刻に対応�
 
 - Windows、Visual Studio 2022（C++、v143ツールセット）
 - Orbbecカメラ、Orbbec SDK、OpenCV
-- LAWICEL CAN-USBアダプタとそのドライバ・ライブラリ
+- LAWICEL CAN-USBアダプタ。Debug x64構成ではCANUSB DLLとimport libraryも各自ダウンロードが必要
 - `SerialReadDll` のライブラリと実行時DLL
 - GNSS時刻を含むCANメッセージを送信する機器
 
 [`fento_2.sln`](./fento_2.sln) をVisual Studioで開き、環境に合わせてインクルードパスとライブラリパスを設定してビルドしてください。現在の [`fento_2.vcxproj`](./fento_2.vcxproj) には開発環境固有の絶対パスが含まれています。`Debug | x64` と `Release | x64` の設定も異なり、後者にはCANライブラリのリンク設定がないため、使用する構成に応じて修正が必要です。実行時にはOrbbec SDK、CAN-USB、SerialReadDllなどの必要なDLLを読み込めるようにしてください。
 
-リポジトリには `x64\Debug` のDebug実行ファイル、設定ファイル、CAN・Orbbec・SerialReadDllのDLLとOrbbecの拡張DLLを含みます。`x64\Debug` をカレントディレクトリとして実行してください。このDebugビルドには別途、Visual Studio 2022のx64 Debugランタイム（`MSVCP140D.dll`、`VCRUNTIME140D.dll`、`VCRUNTIME140_1D.dll`、`ucrtbased.dll`）とFTDI D2XXドライバの `FTD2XX.dll` が必要です。Debugランタイムは再配布対象ではないため含めていません。別の出力ディレクトリで実行する場合も必要なDLLを別途配置してください。
+リポジトリには `x64\Debug` のDebug実行ファイル、設定ファイル、Orbbec・SerialReadDllのDLLとOrbbecの拡張DLLを含みます。LAWICELのDLLとimport libraryは含まれないため、下記の手順で各自入手してください。`x64\Debug` をカレントディレクトリとして実行してください。このDebugビルドには別途、Visual Studio 2022のx64 Debugランタイム（`MSVCP140D.dll`、`VCRUNTIME140D.dll`、`VCRUNTIME140_1D.dll`、`ucrtbased.dll`）とFTDI D2XXドライバの `FTD2XX.dll` が必要です。Debugランタイムは再配布対象ではないため含めていません。別の出力ディレクトリで実行する場合も必要なDLLを別途配置してください。
+
+### LAWICEL CANUSB DLLとライブラリの入手
+
+[LAWICEL CANUSBサポートページ](https://www.canusb.com/support/canusb-support/)から公式の「CANUSB DLL Driver Package」を各自ダウンロードし、64-bit版のファイルを次の場所に配置してください。
+
+- ZIP内の `dll64/canusbdrv64.dll` → `x64\Debug\canusbdrv64.dll`
+- ZIP内の `lib64/canusbdrv64.lib` → `lib\canusbdrv64.lib`
+
+`Debug | x64` 構成は `lib\canusbdrv64.lib` をリンクし、実行時に `x64\Debug\canusbdrv64.dll` を読み込みます。これらのファイルはリポジトリには含まれず、Gitの追跡対象からも除外されています。再配布条件の確認状況は [`LAWICEL-CANUSB-NOTICE.md`](./LAWICEL-CANUSB-NOTICE.md) を参照してください。
 
 Orbbec SDK 2.4.11のライセンスは [`OrbbecSDK-LICENSE.txt`](./x64/Debug/OrbbecSDK-LICENSE.txt)、ソースコードは [OrbbecSDK_v2](https://github.com/orbbec/OrbbecSDK_v2/tree/v2.4.11) を参照してください。
 

@@ -8,13 +8,22 @@ This application saves the latest frames from Orbbec cameras with GNSS times rec
 
 - Windows and Visual Studio 2022 (C++, v143 toolset)
 - Orbbec cameras, Orbbec SDK, and OpenCV
-- A LAWICEL CAN-USB adapter and its driver and library
+- A LAWICEL CAN-USB adapter. The CANUSB DLL and import library are downloaded separately for the Debug x64 configuration.
 - The `SerialReadDll` library and runtime DLL
 - A device that sends CAN messages containing GNSS time
 
 Open [`fento_2.sln`](./fento_2.sln) in Visual Studio, configure the include and library paths for your environment, and build the project. The current [`fento_2.vcxproj`](./fento_2.vcxproj) contains absolute paths specific to the development environment. The `Debug | x64` and `Release | x64` configurations also differ: the latter does not include the CAN library link setting, so adjust the configuration you use. At runtime, ensure that the required DLLs, including Orbbec SDK, CAN-USB, and SerialReadDll, can be loaded.
 
-The repository includes the Debug executable, configuration, CAN, Orbbec, and SerialReadDll DLLs, and Orbbec extension DLLs in `x64\Debug`. Run it with `x64\Debug` as the working directory. This Debug build also requires the Visual Studio 2022 x64 Debug runtime (`MSVCP140D.dll`, `VCRUNTIME140D.dll`, `VCRUNTIME140_1D.dll`, and `ucrtbased.dll`) and `FTD2XX.dll` from the FTDI D2XX driver. The Debug runtime is not redistributable and is not included. For other output directories, arrange for the required DLLs to be available separately.
+The repository includes the Debug executable, configuration, Orbbec and SerialReadDll DLLs, and Orbbec extension DLLs in `x64\Debug`. The LAWICEL CANUSB DLL and import library are not included; obtain them as described below. Run the application with `x64\Debug` as the working directory. This Debug build also requires the Visual Studio 2022 x64 Debug runtime (`MSVCP140D.dll`, `VCRUNTIME140D.dll`, `VCRUNTIME140_1D.dll`, and `ucrtbased.dll`) and `FTD2XX.dll` from the FTDI D2XX driver. The Debug runtime is not redistributable and is not included. For other output directories, arrange for the required DLLs to be available separately.
+
+### Obtaining the LAWICEL CANUSB DLL and library
+
+Each user should download the official **CANUSB DLL Driver Package** from the [LAWICEL CANUSB support page](https://www.canusb.com/support/canusb-support/) and use its 64-bit files:
+
+- Copy `dll64/canusbdrv64.dll` from the ZIP to `x64\Debug\canusbdrv64.dll`.
+- Copy `lib64/canusbdrv64.lib` from the ZIP to `lib\canusbdrv64.lib`.
+
+The `Debug | x64` configuration links `lib\canusbdrv64.lib` and loads `x64\Debug\canusbdrv64.dll` at runtime. These vendor files are not included in the repository and are ignored by Git. See [`LAWICEL-CANUSB-NOTICE.md`](./LAWICEL-CANUSB-NOTICE.md) for their source and the redistribution-license status.
 
 See [`OrbbecSDK-LICENSE.txt`](./x64/Debug/OrbbecSDK-LICENSE.txt) for the Orbbec SDK 2.4.11 license and [OrbbecSDK_v2](https://github.com/orbbec/OrbbecSDK_v2/tree/v2.4.11) for its source code.
 
